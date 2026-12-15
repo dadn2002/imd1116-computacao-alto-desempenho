@@ -1,0 +1,71 @@
+============================================================
+JOB16 - CUDA VECTOR SUM
+Host: gpunode2.npad.internal
+Date: Fri Nov 20 18:04:19 -03 2026
+GPU allocation:
+Fri Nov 20 18:04:19 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 560.35.03              Driver Version: 560.35.03      CUDA Version: 12.6     |
+|-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-80GB          Off |   00000000:01:00.0 Off |                    0 |
+| N/A   28C    P0             62W /  500W |       1MiB /  81920MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+                                                                                         
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI        PID   Type   Process name                              GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+============================================================
+[compile] nvcc version:
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Thu_Sep_12_02:18:05_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.77
+Build cuda_12.6.r12.6/compiler.34841621_0
+[compile] Building job16.cu...
+[run] Starting vector-size and block-size experiments...
+============================================================
+JOB16 - SOMA DE VETORES CUDA
+GPU: NVIDIA A100-SXM4-80GB
+Compute capability: 8.0
+SMs: 108
+Warp size: 32
+Max threads/block: 1024
+Max threads/SM: 2048
+Block sugerido pela API de occupancy: 1024
+============================================================
+
+--- Vetor com 1024 elementos ---
+CPU sequencial: 6.21e-07 s
+block,grid,active_blocks/SM,occupancy_est.,kernel_s,H2D_s,D2H_s,total_s,max_error,status
+128,8,16,100%,2.81037e-06,2.7648e-05,1.68e-05,4.72584e-05,0,OK
+256,4,8,100%,2.81088e-06,1.8848e-05,1.3536e-05,3.51949e-05,0,OK
+512,2,4,100%,2.81088e-06,1.8016e-05,1.3632e-05,3.44589e-05,0,OK
+1024,1,2,100%,2.96909e-06,1.712e-05,1.2832e-05,3.29211e-05,0,OK
+
+--- Vetor com 1048576 elementos ---
+CPU sequencial: 0.000532353 s
+block,grid,active_blocks/SM,occupancy_est.,kernel_s,H2D_s,D2H_s,total_s,max_error,status
+128,1728,16,100%,6.54336e-06,0.000521408,0.000400032,0.000927983,0,OK
+256,864,8,100%,6.30784e-06,0.000506208,0.000380096,0.000892612,0,OK
+512,432,4,100%,6.00064e-06,0.000503232,0.000372384,0.000881617,0,OK
+1024,216,2,100%,6.2464e-06,0.00049536,0.00037568,0.000877286,0,OK
+
+--- Vetor com 16777216 elementos ---
+CPU sequencial: 0.0105938 s
+block,grid,active_blocks/SM,occupancy_est.,kernel_s,H2D_s,D2H_s,total_s,max_error,status
+128,1728,16,100%,0.000136431,0.0102366,0.00622438,0.0165975,0,OK
+256,864,8,100%,0.000138581,0.0142876,0.00627258,0.0206987,0,OK
+512,432,4,100%,0.000135953,0.0143226,0.00619498,0.0206536,0,OK
+1024,216,2,100%,0.000136192,0.014298,0.00627264,0.0207068,0,OK
+
+Resultados gravados em data/job16_results.csv
+[done] Results: data/job16_results.csv

@@ -1,0 +1,61 @@
+Compiling mpi_send.c
+Compiling mpi_bsend.c
+Compiling mpi_rsend.c
+Compiling mpi_ssend.c
+Running mpi_send
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_send
+Running mpi_bsend
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_bsend
+Running mpi_rsend
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_rsend
+Running mpi_ssend
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_ssend
+All MPI benchmarks completed.

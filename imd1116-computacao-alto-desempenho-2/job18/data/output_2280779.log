@@ -1,0 +1,125 @@
+============================================================
+JOB18 - MPI MASTER-WORKER / CUDA WAVE PROPAGATION
+============================================================
+
+[i] Host: gpunode2.npad.internal
+[i] MPI tasks: 3 (1 master + 2 workers)
+[i] GPU allocation: 0,1
+
+============================================================
+[i] System MPI environment
+============================================================
+[i] MPI C compiler:
+/usr/bin/mpicc
+gcc (GCC) 8.5.0 20210514 (Red Hat 8.5.0-22)
+
+[i] MPI C++ compiler:
+/usr/bin/mpicxx
+g++ -pthread -L/usr/lib64 -Wl,-rpath -Wl,/usr/lib64 -Wl,--enable-new-dtags -lmpi
+
+[i] Loading NVHPC...
+
+[i] CUDA compiler:
+/opt/npad/shared/compilers/nvidia_hpc_sdk/24.11/Linux_x86_64/24.11/compilers/bin/nvcc
+Build cuda_12.6.r12.6/compiler.34841621_0
+
+============================================================
+[i] Compiling job18.cu
+============================================================
+[i] Compilation completed.
+
+============================================================
+[i] MPI libraries linked to job18
+============================================================
+	libmpi.so.40 => /usr/lib64/libmpi.so.40 (0x0000146fdd6cb000)
+	libopen-rte.so.40 => /usr/lib64/libopen-rte.so.40 (0x0000146fdc0df000)
+	libopen-pal.so.40 => /usr/lib64/libopen-pal.so.40 (0x0000146fdbe32000)
+
+============================================================
+[i] Executing with 2 workers
+============================================================
+--------------------------------------------------------------------------
+WARNING: Could not generate an xpmem segment id for this process'
+address space.
+
+The vader shared memory BTL will fall back on another single-copy
+mechanism if one is available. This may result in lower performance.
+
+  Local host: gpunode2
+  Error code: 2 (No such file or directory)
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: Could not generate an xpmem segment id for this process'
+address space.
+
+The vader shared memory BTL will fall back on another single-copy
+mechanism if one is available. This may result in lower performance.
+
+  Local host: gpunode2
+  Error code: 2 (No such file or directory)
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: Could not generate an xpmem segment id for this process'
+address space.
+
+The vader shared memory BTL will fall back on another single-copy
+mechanism if one is available. This may result in lower performance.
+
+  Local host: gpunode2
+  Error code: 2 (No such file or directory)
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   gpunode2
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   gpunode2
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   gpunode2
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Worker 1 usando GPU 0: NVIDIA A100-SXM4-80GB
+============================================================
+JOB18 - ESCALONADOR MPI LIDER-TRABALHADOR + CUDA
+Processos: 3 | trabalhadores: 2
+Malha: 500 x 500 | passos de tempo: 1000
+============================================================
+
+--- Experimento: 4 fontes ---
+Fontes: 4 | tempo total: 0.150526 s | fontes concluidas: 4/4
+  Worker 1: 2 fontes | computacao acumulada: 0.140789 s
+  Worker 2: 2 fontes | computacao acumulada: 0.141762 s
+
+--- Experimento: 8 fontes ---
+Fontes: 8 | tempo total: 0.059736 s | fontes concluidas: 8/8
+  Worker 1: 4 fontes | computacao acumulada: 0.046215 s
+  Worker 2: 4 fontes | computacao acumulada: 0.045818 s
+
+--- Experimento: 16 fontes ---
+Fontes: 16 | tempo total: 0.118437 s | fontes concluidas: 16/16
+  Worker 1: 8 fontes | computacao acumulada: 0.093661 s
+  Worker 2: 8 fontes | computacao acumulada: 0.089485 s
+
+--- Experimento: 32 fontes ---
+Fontes: 32 | tempo total: 0.208171 s | fontes concluidas: 32/32
+  Worker 1: 15 fontes | computacao acumulada: 0.161646 s
+  Worker 2: 17 fontes | computacao acumulada: 0.170764 s
+
+--- Experimento: 64 fontes ---
+Fontes: 64 | tempo total: 0.415111 s | fontes concluidas: 64/64
+  Worker 1: 30 fontes | computacao acumulada: 0.318727 s
+  Worker 2: 34 fontes | computacao acumulada: 0.341873 s
+
+Resultados gravados em data/job18_results.csv
+Worker 2 usando GPU 1: NVIDIA A100-SXM4-80GB
+
+[i] Execution completed.
+All Job18 tasks completed.

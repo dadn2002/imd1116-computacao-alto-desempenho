@@ -1,0 +1,153 @@
+
+
+========================= ROCm System Management Interface =========================
+=========================== Version of System Component ============================
+Driver version: 7.0.0-34-generic
+====================================================================================
+======================================== ID ========================================
+GPU[0]		: GPU ID: 0x15d8
+====================================================================================
+==================================== Unique ID =====================================
+GPU[0]		: Unique ID: N/A
+====================================================================================
+====================================== VBIOS =======================================
+GPU[0]		: VBIOS version: 113-PICASSO-114
+====================================================================================
+=================================== Temperature ====================================
+GPU[0]		: Temperature (Sensor edge) (C): 62.0
+Exception caught: map::at
+====================================================================================
+============================ Current clock frequencies =============================
+GPU[0]		: mclk clock level: 1: (933Mhz)
+GPU[0]		: sclk clock level: 0: (200Mhz)
+====================================================================================
+================================ Current Fan Metric ================================
+GPU[0]		: Unable to detect fan speed for GPU 0
+====================================================================================
+============================== Show Performance Level ==============================
+GPU[0]		: Performance Level: auto
+====================================================================================
+================================= OverDrive Level ==================================
+GPU[0]		: GPU OverDrive value (%): 0
+====================================================================================
+================================= OverDrive Level ==================================
+GPU[0]		: GPU Memory OverDrive value (%): 0
+====================================================================================
+==================================== Power Cap =====================================
+GPU[0]		: get_power_cap, Not supported on the given system
+GPU[0]		: Max Graphics Package Power Unsupported
+====================================================================================
+=============================== Show Power Profiles ================================
+GPU[0]		: 1. Available power profile (#2 of 7): VIDEO
+GPU[0]		: 2. Available power profile (#3 of 7): POWER SAVING
+GPU[0]		: 3. Available power profile (#4 of 7): COMPUTE
+GPU[0]		: 4. Available power profile (#5 of 7): VR
+GPU[0]		: 5. Available power profile (#6 of 7): 3D FULL SCREEN
+GPU[0]		: 6. Available power profile (#7 of 7): BOOTUP DEFAULT*
+====================================================================================
+================================ Power Consumption =================================
+, Not supported on the given system
+GPU[0]		: get_power_avg, Not supported on the given system
+GPU[0]		: get_power_avg, Not supported on the given system
+GPU[0]		: Average Graphics Package Power (W): N/A
+====================================================================================
+=========================== Supported clock frequencies ============================
+GPU[0]		: Supported mclk frequencies on GPU0
+GPU[0]		: 0: 400Mhz
+GPU[0]		: 1: 933Mhz *
+GPU[0]		: 2: 1067Mhz
+GPU[0]		: 3: 1200Mhz
+GPU[0]		: 
+GPU[0]		: Supported sclk frequencies on GPU0
+GPU[0]		: 0: 200Mhz *
+GPU[0]		: 1: 700Mhz
+GPU[0]		: 2: 1200Mhz
+GPU[0]		: 
+------------------------------------------------------------------------------------
+====================================================================================
+================================ % time GPU is busy ================================
+GPU[0]		: GPU use (%): 100
+====================================================================================
+================================ Current Memory Use ================================
+GPU[0]		: % memory use, Not supported on the given system
+GPU[0]		: Memory Activity: N/A
+====================================================================================
+================================== Memory Vendor ===================================
+GPU[0]		: get_vram_vendor, Not supported on the given system
+====================================================================================
+=============================== PCIe Replay Counter ================================
+GPU[0]		: PCIe Replay Count, Not supported on the given system
+====================================================================================
+================================== Serial Number ===================================
+GPU[0]		: get_serial_number, Not supported on the given system
+GPU[0]		: Serial Number: N/A
+====================================================================================
+================================== KFD Processes ===================================
+No KFD PIDs currently running
+====================================================================================
+=============================== GPUs Indexed by PID ================================
+No KFD PIDs currently running
+====================================================================================
+==================== GPU Memory clock frequencies and voltages =====================
+GPU[0]		: get_od_volt, Requested function is not implemented on this setup
+Expected integer value from monitor, but got ""
+====================================================================================
+================================= Current voltage ==================================
+GPU[0]		: get_volt_metric, Unexpected data received
+====================================================================================
+==================================== PCI Bus ID ====================================
+GPU[0]		: PCI Bus: 0000:02:00.0
+====================================================================================
+=============================== Firmware Information ===============================
+GPU[0]		: ASD firmware version: 	0x210000c7
+GPU[0]		: CE firmware version: 		80
+GPU[0]		: DMCU firmware version: 	1
+GPU[0]		: get_firmware_version_MC, Not supported on the given system
+GPU[0]		: ME firmware version: 		167
+GPU[0]		: MEC firmware version: 	471
+GPU[0]		: MEC2 firmware version: 	471
+GPU[0]		: PFP firmware version: 	195
+GPU[0]		: RLC firmware version: 	111
+GPU[0]		: RLC SRLC firmware version: 	1
+GPU[0]		: RLC SRLG firmware version: 	1
+GPU[0]		: RLC SRLS firmware version: 	1
+GPU[0]		: SDMA firmware version: 	169
+GPU[0]		: get_firmware_version_SDMA2, Not supported on the given system
+GPU[0]		: SMC firmware version: 	00.04.30.47
+GPU[0]		: get_firmware_version_SOS, Not supported on the given system
+GPU[0]		: get_firmware_version_TA RAS, Not supported on the given system
+GPU[0]		: get_firmware_version_TA XGMI, Not supported on the given system
+GPU[0]		: get_firmware_version_UVD, Not supported on the given system
+GPU[0]		: get_firmware_version_VCE, Not supported on the given system
+GPU[0]		: VCN firmware version: 	0x0310f000
+====================================================================================
+=================================== Product Info ===================================
+GPU[0]		: Card series: 		Picasso/Raven 2 [Radeon Vega Series / Radeon Vega Mobile Series]
+GPU[0]		: Card model: 		Radeon R5 M330
+GPU[0]		: Card vendor: 		Advanced Micro Devices, Inc. [AMD/ATI]
+GPU[0]		: Card SKU: 		PICASSO
+====================================================================================
+==================================== Pages Info ====================================
+GPU[0]		: ras, Not supported on the given system
+============================== Show Valid sclk Range ===============================
+GPU[0]		: get_od_volt, Requested function is not implemented on this setup
+====================================================================================
+============================== Show Valid mclk Range ===============================
+GPU[0]		: get_od_volt, Requested function is not implemented on this setup
+====================================================================================
+============================= Show Valid voltage Range =============================
+GPU[0]		: get_od_volt, Requested function is not implemented on this setup
+====================================================================================
+=============================== Voltage Curve Points ===============================
+GPU[0]		: get_od_volt_info, Requested function is not implemented on this setup
+====================================================================================
+================================= Consumed Energy ==================================
+GPU[0]		: % Energy Counter, Not supported on the given system
+====================================================================================
+============================ Current Compute Partition =============================
+GPU[0]		: Not supported on the given system
+====================================================================================
+================================= Current NPS Mode =================================
+GPU[0]		: Not supported on the given system
+====================================================================================
+=============================== End of ROCm SMI Log ================================

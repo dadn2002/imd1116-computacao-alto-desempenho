@@ -1,0 +1,13 @@
+versao,n,iteracoes,processos,threads,repeticao,tempo_s
+mpi_openmp,1024,500,4,8,1,0.051939
+mpi_openmp,1024,500,4,8,2,0.052564
+mpi_openmp,1024,500,4,8,3,0.051644
+mpi_openmp,2048,500,4,8,1,0.168661
+mpi_openmp,2048,500,4,8,2,0.169096
+mpi_openmp,2048,500,4,8,3,0.169632
+mpi_openmp,4096,500,4,8,1,0.633938
+mpi_openmp,4096,500,4,8,2,0.642002
+mpi_openmp,4096,500,4,8,3,0.638736
+mpi_openmp,8192,500,4,8,1,2.511972
+mpi_openmp,8192,500,4,8,2,2.531204
+mpi_openmp,8192,500,4,8,3,2.575956

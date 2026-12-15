@@ -1,0 +1,16 @@
+#############################################################
+EXECUTING WORKER FOR JOB13 (GPU OFFLOADING)
+#############################################################
+[i] Rodando no: gpunode2.npad.internal
+[i] GPU Alocada: 0
+[i] Malha: 10000 x 5000 | Passos: 1000
+=============================================================
+RESULTADOS DE DESEMPENHO (OPENMP OFFLOADING - GPU)
+=============================================================
+Versao Nao Otimizada (Map por iteracao) : 127.659926 segundos
+Versao Otimizada    (Target Data)       : 42.136037 segundos
+Speedup da Otimizacao (Target Data)     : 3.03x
+
+Finished execution of job13
+
+Todos os experimentos de GPU foram concluídos com sucesso!

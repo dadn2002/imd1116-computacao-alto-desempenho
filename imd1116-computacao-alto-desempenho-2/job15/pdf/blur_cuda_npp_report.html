@@ -1,0 +1,444 @@
+<html><head><meta charset="UTF-8"><style>body { font-family: monospace; background-color: #1e1e1e; color: #d4d4d4; padding: 20px; } pre { white-space: pre-wrap; word-wrap: break-word; }</style></head><body>
+<pre>
+=== FILE: job15.cu ===
+
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstring&gt;
+#include &lt;cmath&gt;
+#include &lt;chrono&gt;
+
+#include &lt;cuda_runtime.h&gt;
+#include &lt;npp.h&gt;
+
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+#define BLUR_RADIUS 25
+#define BLUR_SIZE (2 * BLUR_RADIUS + 1)
+
+using Clock = std::chrono::steady_clock;
+static double seconds(Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration&lt;double&gt;(b - a).count();
+}
+
+/* Mantem exatamente a regra de borda do blur.c: somente pixels existentes
+   entram na soma; a quantidade varia nas bordas. */
+static void blur_sequential(const unsigned char *src, unsigned char *dst,
+                            int width, int height, int channels) {
+    for (int y = 0; y &lt; height; ++y) {
+        for (int x = 0; x &lt; width; ++x) {
+            for (int c = 0; c &lt; channels; ++c) {
+                unsigned int sum = 0;
+                unsigned int count = 0;
+                for (int dy = -BLUR_RADIUS; dy &lt;= BLUR_RADIUS; ++dy) {
+                    const int ny = y + dy;
+                    if (ny &lt; 0 || ny &gt;= height) continue;
+                    for (int dx = -BLUR_RADIUS; dx &lt;= BLUR_RADIUS; ++dx) {
+                        const int nx = x + dx;
+                        if (nx &lt; 0 || nx &gt;= width) continue;
+                        sum += src[((size_t)ny * width + nx) * channels + c];
+                        ++count;
+                    }
+                }
+                dst[((size_t)y * width + x) * channels + c] =
+                    (unsigned char)(sum / count);
+            }
+        }
+    }
+}
+
+/* Grid 2D: x mapeia colunas e y mapeia linhas.
+   Cada thread calcula todos os canais de um pixel. */
+__global__ void blur_kernel(const unsigned char *src, unsigned char *dst,
+                            int width, int height, int channels) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (x &gt;= width || y &gt;= height) return;
+
+    for (int c = 0; c &lt; channels; ++c) {
+        unsigned int sum = 0;
+        unsigned int count = 0;
+        for (int dy = -BLUR_RADIUS; dy &lt;= BLUR_RADIUS; ++dy) {
+            const int ny = y + dy;
+            if (ny &lt; 0 || ny &gt;= height) continue;
+            for (int dx = -BLUR_RADIUS; dx &lt;= BLUR_RADIUS; ++dx) {
+                const int nx = x + dx;
+                if (nx &lt; 0 || nx &gt;= width) continue;
+                sum += src[((size_t)ny * width + nx) * channels + c];
+                ++count;
+            }
+        }
+        dst[((size_t)y * width + x) * channels + c] =
+            (unsigned char)(sum / count);
+    }
+}
+
+/* Replica o tratamento de borda do código original para a faixa externa.
+   O miolo (onde a janela 51x51 cabe inteira) fica a cargo do NPP. */
+static void blur_edges_cpu(const unsigned char *src, unsigned char *dst,
+                           int width, int height, int channels) {
+    for (int y = 0; y &lt; height; ++y) {
+        for (int x = 0; x &lt; width; ++x) {
+            if (x &gt;= BLUR_RADIUS &amp;&amp; x &lt; width - BLUR_RADIUS &amp;&amp;
+                y &gt;= BLUR_RADIUS &amp;&amp; y &lt; height - BLUR_RADIUS) continue;
+
+            for (int c = 0; c &lt; channels; ++c) {
+                unsigned int sum = 0, count = 0;
+                for (int dy = -BLUR_RADIUS; dy &lt;= BLUR_RADIUS; ++dy) {
+                    int ny = y + dy;
+                    if (ny &lt; 0 || ny &gt;= height) continue;
+                    for (int dx = -BLUR_RADIUS; dx &lt;= BLUR_RADIUS; ++dx) {
+                        int nx = x + dx;
+                        if (nx &lt; 0 || nx &gt;= width) continue;
+                        sum += src[((size_t)ny * width + nx) * channels + c];
+                        ++count;
+                    }
+                }
+                dst[((size_t)y * width + x) * channels + c] =
+                    (unsigned char)(sum / count);
+            }
+        }
+    }
+}
+
+static void compare_images(const unsigned char *ref, const unsigned char *test,
+                           size_t n, const char *label) {
+    unsigned long long abs_sum = 0;
+    int max_diff = 0;
+    size_t different = 0;
+    for (size_t i = 0; i &lt; n; ++i) {
+        int d = abs((int)ref[i] - (int)test[i]);
+        abs_sum += (unsigned)d;
+        if (d) ++different;
+        if (d &gt; max_diff) max_diff = d;
+    }
+    printf("  Validacao %-8s: MAE=%.6f | max_diff=%d | pixels_canais_diferentes=%zu/%zu\n",
+           label, (double)abs_sum / (double)n, max_diff, different, n);
+}
+
+static void run_cuda(const unsigned char *h_src, unsigned char *h_dst,
+                     int width, int height, int channels,
+                     int block_x, int block_y, double *kernel_s,
+                     double *total_s) {
+    const size_t bytes = (size_t)width * height * channels;
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    cudaEvent_t start, stop;
+    cudaMalloc(&amp;d_src, bytes));
+    cudaMalloc(&amp;d_dst, bytes));
+    cudaMemcpy(d_src, h_src, bytes, cudaMemcpyHostToDevice);
+
+    dim3 block(block_x, block_y);
+    dim3 grid((width + block.x - 1) / block.x,
+              (height + block.y - 1) / block.y);
+
+    cudaEventCreate(&amp;start));
+    cudaEventCreate(&amp;stop));
+    cudaEventRecord(start);
+    blur_kernel&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_src, d_dst, width, height, channels);
+    cudaGetLastError();
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+    float ms = 0.0f;
+    cudaEventElapsedTime(&amp;ms, start, stop);
+    *kernel_s = ms / 1000.0;
+
+    cudaMemcpy(h_dst, d_dst, bytes, cudaMemcpyDeviceToHost);
+    *total_s = 0; // definido pelo cronometro externo abaixo; reservado para interface
+    cudaEventDestroy(start);
+    cudaEventDestroy(stop);
+    cudaFree(d_src);
+    cudaFree(d_dst);
+}
+
+static void run_npp_rgb(const unsigned char *h_src, unsigned char *h_dst,
+                        int width, int height, double *filter_s,
+                        double *total_s) {
+    const int channels = 3;
+    const size_t bytes = (size_t)width * height * channels;
+    const int step = width * channels;
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    cudaMalloc(&amp;d_src, bytes));
+    cudaMalloc(&amp;d_dst, bytes));
+    cudaMemcpy(d_src, h_src, bytes, cudaMemcpyHostToDevice);
+
+    // Inicializa destino com a entrada; a borda sera sobrescrita pela rotina CPU.
+    cudaMemcpy(d_dst, d_src, bytes, cudaMemcpyDeviceToDevice);
+
+    const int inner_w = width - 2 * BLUR_RADIUS;
+    const int inner_h = height - 2 * BLUR_RADIUS;
+    *filter_s = 0.0;
+
+    if (inner_w &gt; 0 &amp;&amp; inner_h &gt; 0) {
+        NppiSize roi = { inner_w, inner_h };
+        NppiSize mask = { BLUR_SIZE, BLUR_SIZE };
+        NppiPoint anchor = { BLUR_RADIUS, BLUR_RADIUS };
+        cudaEvent_t start, stop;
+        cudaEventCreate(&amp;start));
+        cudaEventCreate(&amp;stop));
+
+        // Os ponteiros iniciam no pixel (25,25), primeiro centro cuja mascara
+        // inteira esta dentro da imagem. O destino usa o mesmo deslocamento.
+        const size_t offset = ((size_t)BLUR_RADIUS * width + BLUR_RADIUS) * channels;
+        cudaEventRecord(start);
+        nppiFilterBox_8u_C3R(
+            d_src + offset, step, d_dst + offset, step, roi, mask, anchor);
+        cudaEventRecord(stop);
+        cudaEventSynchronize(stop);
+        float ms = 0.0f;
+        cudaEventElapsedTime(&amp;ms, start, stop);
+        *filter_s = ms / 1000.0;
+        cudaEventDestroy(start);
+        cudaEventDestroy(stop);
+    }
+
+    // Traz o resultado parcial, completa a borda usando a mesma regra sequencial
+    // e copia o resultado final para o buffer do host.
+    cudaMemcpy(h_dst, d_dst, bytes, cudaMemcpyDeviceToHost);
+    blur_edges_cpu(h_src, h_dst, width, height, channels);
+    *total_s = 0; // definido pelo cronometro externo abaixo
+    cudaFree(d_src);
+    cudaFree(d_dst);
+}
+
+int main(int argc, char **argv) {
+    if (argc &lt; 3 || argc &gt; 5) {
+        fprintf(stderr, "Uso: %s entrada_imagem saida_prefixo [block_x=16] [block_y=16]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    const int block_x = (argc &gt;= 4) ? atoi(argv[3]) : 16;
+    const int block_y = (argc &gt;= 5) ? atoi(argv[4]) : 16;
+    if (block_x &lt;= 0 || block_y &lt;= 0 || block_x * block_y &gt; 1024) {
+        fprintf(stderr, "Dimensoes de bloco invalidas (limite de 1024 threads por bloco).\n");
+        return EXIT_FAILURE;
+    }
+
+    int width = 0, height = 0, original_channels = 0;
+    // Forca RGB para usar uma representacao intercalada C3, suportada pelo NPP.
+    unsigned char *input = stbi_load(argv[1], &amp;width, &amp;height, &amp;original_channels, 3);
+    if (!input) {
+        fprintf(stderr, "Falha ao abrir imagem: %s\n", stbi_failure_reason());
+        return EXIT_FAILURE;
+    }
+
+    const int channels = 3;
+    const size_t bytes = (size_t)width * height * channels;
+    unsigned char *seq = (unsigned char*)malloc(bytes);
+    unsigned char *cuda_out = (unsigned char*)malloc(bytes);
+    unsigned char *npp_out = (unsigned char*)malloc(bytes);
+    if (!seq || !cuda_out || !npp_out) {
+        fprintf(stderr, "Falha ao alocar memoria no host.\n");
+        stbi_image_free(input); free(seq); free(cuda_out); free(npp_out);
+        return EXIT_FAILURE;
+    }
+
+    printf("Imagem: %d x %d | canais no arquivo: %d | processamento: RGB\n",
+           width, height, original_channels);
+    printf("Filtro: box %dx%d | bloco CUDA: %dx%d\n",
+           BLUR_SIZE, BLUR_SIZE, block_x, block_y);
+    printf("CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s\n");
+
+    auto t0 = Clock::now();
+    blur_sequential(input, seq, width, height, channels);
+    auto t1 = Clock::now();
+    const double seq_s = seconds(t0, t1);
+    printf("Sequencial CPU: %.6f s\n", seq_s);
+
+    double cuda_kernel_s = 0.0, cuda_total_s = 0.0;
+    t0 = Clock::now();
+    run_cuda(input, cuda_out, width, height, channels, block_x, block_y,
+             &amp;cuda_kernel_s, &amp;cuda_total_s);
+    t1 = Clock::now();
+    cuda_total_s = seconds(t0, t1);
+    printf("CUDA kernel: %.6f s | CUDA total (H2D+kernel+D2H+alocacao): %.6f s\n",
+           cuda_kernel_s, cuda_total_s);
+    compare_images(seq, cuda_out, bytes, "CUDA");
+
+    double npp_filter_s = 0.0, npp_total_s = 0.0;
+    t0 = Clock::now();
+    run_npp_rgb(input, npp_out, width, height, &amp;npp_filter_s, &amp;npp_total_s);
+    t1 = Clock::now();
+    npp_total_s = seconds(t0, t1);
+    printf("NPP filtro: %.6f s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): %.6f s\n",
+           npp_filter_s, npp_total_s);
+    compare_images(seq, npp_out, bytes, "NPP");
+
+    if (cuda_total_s &gt; 0.0)
+        printf("Speedup CPU/CUDA total: %.2fx\n", seq_s / cuda_total_s);
+    if (npp_total_s &gt; 0.0)
+        printf("Speedup CPU/NPP total:  %.2fx\n", seq_s / npp_total_s);
+
+    char path[1024];
+    snprintf(path, sizeof(path), "%s_sequential.jpg", argv[2]);
+    if (!stbi_write_jpg(path, width, height, channels, seq, 95)) {
+        fprintf(stderr, "Erro ao salvar %s\n", path); return EXIT_FAILURE;
+    }
+    snprintf(path, sizeof(path), "%s_cuda.jpg", argv[2]);
+    if (!stbi_write_jpg(path, width, height, channels, cuda_out, 95)) {
+        fprintf(stderr, "Erro ao salvar %s\n", path); return EXIT_FAILURE;
+    }
+    snprintf(path, sizeof(path), "%s_npp.jpg", argv[2]);
+    if (!stbi_write_jpg(path, width, height, channels, npp_out, 95)) {
+        fprintf(stderr, "Erro ao salvar %s\n", path); return EXIT_FAILURE;
+    }
+
+    printf("CSV: %d,%d,%d,%d,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+           width, height, block_x, block_y, seq_s, cuda_kernel_s,
+           cuda_total_s, npp_filter_s, npp_total_s);
+
+    stbi_image_free(input);
+    free(seq); free(cuda_out); free(npp_out);
+    return EXIT_SUCCESS;
+}
+</pre>
+
+<pre>
+=== FILE: data/output_2278612.log ===
+
+============================================================
+BLUR CUDA + NPP
+[i] Host: gpunode2.npad.internal
+[i] GPU: 0
+[i] Imagem: data/input.jpg
+============================================================
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Thu_Sep_12_02:18:05_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.77
+Build cuda_12.6.r12.6/compiler.34841621_0
+stb_image.h(4276): warning #550-D: variable "old_limit" was set but never used
+     unsigned int cur, limit, old_limit;
+                              ^
+
+Remark: The warnings can be suppressed with "-diag-suppress &lt;warning-number&gt;"
+
+stb_image.h(5185): warning #550-D: variable "idata_limit_old" was set but never used
+                 stbi__uint32 idata_limit_old = idata_limit;
+                              ^
+
+stb_image.h(6972): warning #550-D: variable "out_size" was set but never used
+        int out_size = 0;
+            ^
+
+stb_image.h(6973): warning #550-D: variable "delays_size" was set but never used
+        int delays_size = 0;
+            ^
+
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+
+--- Bloco 8x8 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 8x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.122624 s
+CUDA kernel: 0.375707 s | CUDA total (H2D+kernel+D2H+alocacao): 0.734684 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.187490 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.504822 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 167.59x
+Speedup CPU/NPP total:  49.15x
+CSV: 5184,3888,8,8,123.122624,0.375707,0.734684,0.187490,2.504822\n
+--- Bloco 16x16 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 16x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.119530 s
+CUDA kernel: 0.137288 s | CUDA total (H2D+kernel+D2H+alocacao): 0.511674 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057183 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.374504 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 240.62x
+Speedup CPU/NPP total:  51.85x
+CSV: 5184,3888,16,16,123.119530,0.137288,0.511674,0.057183,2.374504\n
+--- Bloco 32x8 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.130974 s
+CUDA kernel: 0.212453 s | CUDA total (H2D+kernel+D2H+alocacao): 0.809058 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057550 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.372072 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 152.19x
+Speedup CPU/NPP total:  51.91x
+CSV: 5184,3888,32,8,123.130974,0.212453,0.809058,0.057550,2.372072\n
+--- Bloco 32x16 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.116653 s
+CUDA kernel: 0.131953 s | CUDA total (H2D+kernel+D2H+alocacao): 0.492798 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057430 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.380923 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 249.83x
+Speedup CPU/NPP total:  51.71x
+CSV: 5184,3888,32,16,123.116653,0.131953,0.492798,0.057430,2.380923\n
+Execucao concluida. Resultados em data/results_2278612.txt
+</pre>
+
+<pre>
+=== FILE: data/results_2278612.csv ===
+
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,8,8,123.122624,0.375707,0.734684,0.187490,2.504822\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,16,16,123.119530,0.137288,0.511674,0.057183,2.374504\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,32,8,123.130974,0.212453,0.809058,0.057550,2.372072\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,32,16,123.116653,0.131953,0.492798,0.057430,2.380923\n
+</pre>
+
+<pre>
+=== FILE: data/results_2278612.txt ===
+
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 8x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.122624 s
+CUDA kernel: 0.375707 s | CUDA total (H2D+kernel+D2H+alocacao): 0.734684 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.187490 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.504822 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 167.59x
+Speedup CPU/NPP total:  49.15x
+CSV: 5184,3888,8,8,123.122624,0.375707,0.734684,0.187490,2.504822\nImagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 16x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.119530 s
+CUDA kernel: 0.137288 s | CUDA total (H2D+kernel+D2H+alocacao): 0.511674 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057183 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.374504 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 240.62x
+Speedup CPU/NPP total:  51.85x
+CSV: 5184,3888,16,16,123.119530,0.137288,0.511674,0.057183,2.374504\nImagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.130974 s
+CUDA kernel: 0.212453 s | CUDA total (H2D+kernel+D2H+alocacao): 0.809058 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057550 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.372072 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 152.19x
+Speedup CPU/NPP total:  51.91x
+CSV: 5184,3888,32,8,123.130974,0.212453,0.809058,0.057550,2.372072\nImagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.116653 s
+CUDA kernel: 0.131953 s | CUDA total (H2D+kernel+D2H+alocacao): 0.492798 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057430 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.380923 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 249.83x
+Speedup CPU/NPP total:  51.71x
+CSV: 5184,3888,32,16,123.116653,0.131953,0.492798,0.057430,2.380923\n</pre>
+
+</body></html>

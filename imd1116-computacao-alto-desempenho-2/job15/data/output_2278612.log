@@ -1,0 +1,80 @@
+============================================================
+BLUR CUDA + NPP
+[i] Host: gpunode2.npad.internal
+[i] GPU: 0
+[i] Imagem: data/input.jpg
+============================================================
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Thu_Sep_12_02:18:05_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.77
+Build cuda_12.6.r12.6/compiler.34841621_0
+stb_image.h(4276): warning #550-D: variable "old_limit" was set but never used
+     unsigned int cur, limit, old_limit;
+                              ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+stb_image.h(5185): warning #550-D: variable "idata_limit_old" was set but never used
+                 stbi__uint32 idata_limit_old = idata_limit;
+                              ^
+
+stb_image.h(6972): warning #550-D: variable "out_size" was set but never used
+        int out_size = 0;
+            ^
+
+stb_image.h(6973): warning #550-D: variable "delays_size" was set but never used
+        int delays_size = 0;
+            ^
+
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+
+--- Bloco 8x8 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 8x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.122624 s
+CUDA kernel: 0.375707 s | CUDA total (H2D+kernel+D2H+alocacao): 0.734684 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.187490 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.504822 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 167.59x
+Speedup CPU/NPP total:  49.15x
+CSV: 5184,3888,8,8,123.122624,0.375707,0.734684,0.187490,2.504822\n
+--- Bloco 16x16 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 16x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.119530 s
+CUDA kernel: 0.137288 s | CUDA total (H2D+kernel+D2H+alocacao): 0.511674 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057183 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.374504 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 240.62x
+Speedup CPU/NPP total:  51.85x
+CSV: 5184,3888,16,16,123.119530,0.137288,0.511674,0.057183,2.374504\n
+--- Bloco 32x8 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.130974 s
+CUDA kernel: 0.212453 s | CUDA total (H2D+kernel+D2H+alocacao): 0.809058 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057550 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.372072 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 152.19x
+Speedup CPU/NPP total:  51.91x
+CSV: 5184,3888,32,8,123.130974,0.212453,0.809058,0.057550,2.372072\n
+--- Bloco 32x16 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.116653 s
+CUDA kernel: 0.131953 s | CUDA total (H2D+kernel+D2H+alocacao): 0.492798 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057430 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.380923 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 249.83x
+Speedup CPU/NPP total:  51.71x
+CSV: 5184,3888,32,16,123.116653,0.131953,0.492798,0.057430,2.380923\n
+Execucao concluida. Resultados em data/results_2278612.txt

@@ -1,0 +1,3160 @@
+<html><head><meta charset="UTF-8"><style>body { font-family: monospace; background-color: #1e1e1e; color: #d4d4d4; padding: 20px; } pre { white-space: pre-wrap; word-wrap: break-word; }</style></head><body>
+<pre>
+=== FILE: job12/job12.c ===
+
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;math.h&gt;
+#include &lt;omp.h&gt;
+
+// Numero pontos da malha
+#define NX 10000     // eixo x
+#define NZ 5000     // eixo y
+#define NT 1000     // eixo t
+
+// Espacamento entre pontos
+#define DX 10.0     // eixo x
+#define DZ 10.0     // eixo y
+#define DT 0.001    // eixo t
+
+// Velocidade propagacao onda
+#define VELOCIDADE 2000.0
+
+// Posicao origem
+#define SX 100
+#define SZ 50
+
+// Posicao detector
+#define RX 150
+#define RZ 50
+
+// sin(x)=x
+#define PI 3.14159265358979323846
+
+double get_time_sec(void) {
+    return omp_get_wtime();
+}
+
+// Wavelet Ricker
+double ricker(double t, double f0) {
+    double t0 = 1.0 / f0;
+    double x = PI * f0 * (t - t0);
+    return (1.0 - 2.0 * x * x) * exp(-x * x);
+}
+
+// Inicializa modelo de velocidade
+void inicializa_modelo(double *vel) {
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int iz = 0; iz &lt; NZ; iz++) {
+        for (int ix = 0; ix &lt; NX; ix++) {
+            vel[iz * NX + ix] = VELOCIDADE;
+        }
+    }
+}
+
+// Salva campo de onda em binario
+void salva_binario(const char *nome, double *campo) {
+    FILE *fp = fopen(nome, "wb");
+    if (fp == NULL) {
+        perror("Erro ao abrir arquivo");
+        exit(EXIT_FAILURE);
+    }
+    fwrite(campo, sizeof(double), NX * NZ, fp);
+    fclose(fp);
+}
+
+double run_simulation(int num_threads, int salvar_arquivos) {
+    double *vel     = malloc(NX * NZ * sizeof(double)); // Campo onda speed
+    double *u       = calloc(NX * NZ, sizeof(double));  // Campo onda present
+    double *u_old   = calloc(NX * NZ, sizeof(double));  // Campo onda past
+    double *u_new   = calloc(NX * NZ, sizeof(double));  // Campo onda future
+
+    if (!vel || !u || !u_old || !u_new) {
+        printf("Erro de alocacao de memoria\n");
+        exit(1);
+    }
+
+    inicializa_modelo(vel);
+
+    FILE *receiver = NULL;
+    if (salvar_arquivos) {
+        receiver = fopen("receiver.dat", "w");
+        if (receiver == NULL) {
+            printf("Erro ao abrir receiver.dat\n");
+            exit(1);
+        }
+    }
+
+    double f0 = 20.0;
+    double dt2 = DT * DT;
+
+    // Easyfix
+    if (num_threads &gt; 0) {
+        omp_set_num_threads(num_threads);
+    }
+
+    double start_time = get_time_sec();
+
+    for (int it = 0; it &lt; NT; it++) {
+        double t = it * DT;
+
+        // Paralelização do kernel de diferenças finitas 2D
+        #pragma omp parallel for collapse(2) schedule(static)
+        for (int iz = 1; iz &lt; NZ - 1; iz++) {
+            for (int ix = 1; ix &lt; NX - 1; ix++) {
+                int id = iz * NX + ix;
+                double d2udx2 = (u[id + 1] - 2.0 * u[id] + u[id - 1]) / (DX * DX);
+                double d2udz2 = (u[id + NX] - 2.0 * u[id] + u[id - NX]) / (DZ * DZ);
+
+                u_new[id] = 2.0 * u[id] - u_old[id] + vel[id] * vel[id] * dt2 * (d2udx2 + d2udz2);
+            }
+        }
+
+        int source_id = SZ * NX + SX;
+        u_new[source_id] += ricker(t, f0);
+
+        if (salvar_arquivos &amp;&amp; receiver) {
+            int receiver_id = RZ * NX + RX;
+            fprintf(receiver, "%lf %lf\n", t, u_new[receiver_id]);
+
+            char nome[100];
+            sprintf(nome, "wavefield_%04d.bin", it);
+            salva_binario(nome, u_new);
+        }
+
+        double *tmp = u_old;
+        u_old = u;
+        u = u_new;
+        u_new = tmp;
+    }
+
+    double end_time = get_time_sec();
+
+    if (receiver) fclose(receiver);
+    free(vel);
+    free(u);
+    free(u_old);
+    free(u_new);
+
+    return end_time - start_time;
+}
+
+void hardcoded_explanation(void) {
+
+}
+
+int main() {
+    printf("[i] Malha: %d x %d | Passos: %d", NX, NZ, NT);
+
+    // 1. Execucao Sequencial (1 thread ou sem omp)
+    double time_seq = run_simulation(1, 0);
+
+    printf("\n=============================================================\n");
+    printf("RESULTADOS DE DESEMPENHO\n");
+    printf("=============================================================\n");
+    printf("Tempo Sequencial : %.6f segundos\n", time_seq);
+    printf("Threads | Tempo Paralelo (s) | Speedup | Eficiencia\n");
+    printf("--------+--------------------+---------+-----------\n");
+
+    // 2. Execucao Paralela variando de 1 a 32 threads
+    for (int nt = 1; nt &lt;= 32; nt *= 2) {
+        double time_par = run_simulation(nt, 0);
+        double speedup = (time_par &gt; 0) ? (time_seq / time_par) : 0.0;
+        double eficiencia = speedup / nt;
+
+        printf("   %2d   |     %10.6f     |  %5.2fx  |   %5.2f   \n", 
+               nt, time_par, speedup, eficiencia);
+    }
+
+    hardcoded_explanation();
+    // printf("\nFinished execution of child job12\n");
+
+    return 0;
+}</pre>
+
+<pre>
+=== FILE: job12/data/output_2209993.log ===
+
+#############################################################
+EXECUTING WORKER FOR JOB12
+#############################################################
+[i] Rodando no: r1i0n0.npad.internal
+[i] Numero de CPUs alocadas: 32
+
+#############################################################
+POLITICA DE AFINIDADE OMP_PROC_BIND = false
+#############################################################
+[i] Malha: 10000 x 5000 | Passos: 1000
+=============================================================
+RESULTADOS DE DESEMPENHO
+=============================================================
+Tempo Sequencial : 248.779203 segundos
+Threads | Tempo Paralelo (s) | Speedup | Eficiencia
+--------+--------------------+---------+-----------
+    1   |     248.841332     |   1.00x  |    1.00   
+    2   |     132.344591     |   1.88x  |    0.94   
+    4   |      71.090653     |   3.50x  |    0.87   
+    8   |      42.676776     |   5.83x  |    0.73   
+   16   |      35.471414     |   7.01x  |    0.44   
+   32   |      35.542570     |   7.00x  |    0.22   
+
+#############################################################
+POLITICA DE AFINIDADE OMP_PROC_BIND = true
+#############################################################
+[i] Malha: 10000 x 5000 | Passos: 1000
+=============================================================
+RESULTADOS DE DESEMPENHO
+=============================================================
+Tempo Sequencial : 249.399517 segundos
+Threads | Tempo Paralelo (s) | Speedup | Eficiencia
+--------+--------------------+---------+-----------
+    1   |     247.856209     |   1.01x  |    1.01   
+    2   |     131.088181     |   1.90x  |    0.95   
+    4   |      71.311944     |   3.50x  |    0.87   
+    8   |      42.271113     |   5.90x  |    0.74   
+   16   |      35.460639     |   7.03x  |    0.44   
+   32   |      40.475106     |   6.16x  |    0.19   
+
+#############################################################
+POLITICA DE AFINIDADE OMP_PROC_BIND = close
+#############################################################
+[i] Malha: 10000 x 5000 | Passos: 1000
+=============================================================
+RESULTADOS DE DESEMPENHO
+=============================================================
+Tempo Sequencial : 248.977083 segundos
+Threads | Tempo Paralelo (s) | Speedup | Eficiencia
+--------+--------------------+---------+-----------
+    1   |     247.627134     |   1.01x  |    1.01   
+    2   |     132.785848     |   1.88x  |    0.94   
+    4   |      70.823947     |   3.52x  |    0.88   
+    8   |      42.203753     |   5.90x  |    0.74   
+   16   |      35.465594     |   7.02x  |    0.44   
+   32   |      35.582290     |   7.00x  |    0.22   
+
+#############################################################
+POLITICA DE AFINIDADE OMP_PROC_BIND = spread
+#############################################################
+[i] Malha: 10000 x 5000 | Passos: 1000
+=============================================================
+RESULTADOS DE DESEMPENHO
+=============================================================
+Tempo Sequencial : 249.353841 segundos
+Threads | Tempo Paralelo (s) | Speedup | Eficiencia
+--------+--------------------+---------+-----------
+    1   |     247.574695     |   1.01x  |    1.01   
+    2   |     134.552140     |   1.85x  |    0.93   
+    4   |      70.925890     |   3.52x  |    0.88   
+    8   |      42.574101     |   5.86x  |    0.73   
+   16   |      35.473102     |   7.03x  |    0.44   
+   32   |      35.576448     |   7.01x  |    0.22   
+
+Todos os experimentos foram concluídos com sucesso!
+</pre>
+
+<pre>
+=== FILE: job13/job13.c ===
+
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;math.h&gt;
+#include &lt;omp.h&gt;
+
+// Numero pontos da malha
+#define NX 3000     // eixo x
+#define NZ 2000     // eixo y
+#define NT 4000     // eixo t
+
+// Espacamento entre pontos
+#define DX 10.0     // eixo x
+#define DZ 10.0     // eixo y
+#define DT 0.001    // eixo t
+
+// Velocidade propagacao onda
+#define VELOCIDADE 2000.0
+
+// Posicao origem
+#define SX 100
+#define SZ 50
+
+// Posicao detector
+#define RX 150
+#define RZ 50
+
+#define PI 3.14159265358979323846
+
+double get_time_sec(void) {
+    return omp_get_wtime();
+}
+
+// Wavelet Ricker
+double ricker(double t, double f0) {
+    double t0 = 1.0 / f0;
+    double x = PI * f0 * (t - t0);
+    return (1.0 - 2.0 * x * x) * exp(-x * x);
+}
+
+// Inicializa modelo de velocidade
+void inicializa_modelo(double *vel) {
+    #pragma omp parallel for collapse(2) schedule(static)
+    for (int iz = 0; iz &lt; NZ; iz++) {
+        for (int ix = 0; ix &lt; NX; ix++) {
+            vel[iz * NX + ix] = VELOCIDADE;
+        }
+    }
+}
+
+// Salva campo de onda em binario
+void salva_binario(const char *nome, double *campo) {
+    FILE *fp = fopen(nome, "wb");
+    if (fp == NULL) {
+        perror("Erro ao abrir arquivo");
+        exit(EXIT_FAILURE);
+    }
+    fwrite(campo, sizeof(double), NX * NZ, fp);
+    fclose(fp);
+}
+
+// -----------------------------------------------------------------
+// VERSÃO 1: NÃO OTIMIZADA (Com offloading e mapeamento a cada iteração)
+// -----------------------------------------------------------------
+double run_simulation_gpu_nao_otimizada(int salvar_arquivos) {
+    double *vel     = malloc(NX * NZ * sizeof(double));
+    double *u       = calloc(NX * NZ, sizeof(double));
+    double *u_old   = calloc(NX * NZ, sizeof(double));
+    double *u_new   = calloc(NX * NZ, sizeof(double));
+
+    if (!vel || !u || !u_old || !u_new) {
+        printf("Erro de alocacao de memoria\n");
+        exit(1);
+    }
+
+    inicializa_modelo(vel);
+
+    FILE *receiver = NULL;
+    if (salvar_arquivos) {
+        receiver = fopen("receiver.dat", "w");
+        if (receiver == NULL) {
+            printf("Erro ao abrir receiver.dat\n");
+            exit(1);
+        }
+    }
+
+    double f0 = 20.0;
+    double dt2 = DT * DT;
+    long total_points = (long)NX * NZ;
+
+    double start_time = get_time_sec();
+
+    for (int it = 0; it &lt; NT; it++) {
+        double t = it * DT;
+
+        // Decisão de Offloading baseada no tamanho do problema
+        int use_gpu = (total_points &gt; 5000) ? 1 : 0;
+
+        #pragma omp target teams distribute parallel for collapse(2) if(use_gpu) map(to: vel[0:total_points], u[0:total_points], u_old[0:total_points]) map(from: u_new[0:total_points])
+        for (int iz = 1; iz &lt; NZ - 1; iz++) {
+            for (int ix = 1; ix &lt; NX - 1; ix++) {
+                int id = iz * NX + ix;
+                double d2udx2 = (u[id + 1] - 2.0 * u[id] + u[id - 1]) / (DX * DX);
+                double d2udz2 = (u[id + NX] - 2.0 * u[id] + u[id - NX]) / (DZ * DZ);
+
+                u_new[id] = 2.0 * u[id] - u_old[id] + vel[id] * vel[id] * dt2 * (d2udx2 + d2udz2);
+            }
+        }
+
+        int source_id = SZ * NX + SX;
+        u_new[source_id] += ricker(t, f0);
+
+        if (salvar_arquivos &amp;&amp; receiver) {
+            int receiver_id = RZ * NX + RX;
+            fprintf(receiver, "%lf %lf\n", t, u_new[receiver_id]);
+
+            char nome[100];
+            sprintf(nome, "wavefield_%04d.bin", it);
+            salva_binario(nome, u_new);
+        }
+
+        double *tmp = u_old;
+        u_old = u;
+        u = u_new;
+        u_new = tmp;
+    }
+
+    double end_time = get_time_sec();
+
+    if (receiver) fclose(receiver);
+    free(vel);
+    free(u);
+    free(u_old);
+    free(u_new);
+
+    return end_time - start_time;
+}
+
+// -----------------------------------------------------------------
+// VERSÃO 2: OTIMIZADA (Utilizando target data para reter dados na GPU)
+// -----------------------------------------------------------------
+double run_simulation_gpu_otimizada(int salvar_arquivos) {
+    double *vel     = malloc(NX * NZ * sizeof(double));
+    double *u       = calloc(NX * NZ, sizeof(double));
+    double *u_old   = calloc(NX * NZ, sizeof(double));
+    double *u_new   = calloc(NX * NZ, sizeof(double));
+
+    if (!vel || !u || !u_old || !u_new) {
+        printf("Erro de alocacao de memoria\n");
+        exit(1);
+    }
+
+    inicializa_modelo(vel);
+
+    FILE *receiver = NULL;
+    if (salvar_arquivos) {
+        receiver = fopen("receiver.dat", "w");
+        if (receiver == NULL) {
+            printf("Erro ao abrir receiver.dat\n");
+            exit(1);
+        }
+    }
+
+    double f0 = 20.0;
+    double dt2 = DT * DT;
+    long total_points = (long)NX * NZ;
+    int use_gpu = (total_points &gt; 5000) ? 1 : 0;
+
+    double start_time = get_time_sec();
+
+    // Bloco target data mantendo os arrays alocados na memória da GPU durante todo o loop temporal
+    #pragma omp target data if(use_gpu) map(to: vel[0:total_points]) map(alloc: u[0:total_points], u_old[0:total_points], u_new[0:total_points])
+    {
+        for (int it = 0; it &lt; NT; it++) {
+            double t = it * DT;
+
+            #pragma omp target teams distribute parallel for collapse(2) if(use_gpu)
+            for (int iz = 1; iz &lt; NZ - 1; iz++) {
+                for (int ix = 1; ix &lt; NX - 1; ix++) {
+                    int id = iz * NX + ix;
+                    double d2udx2 = (u[id + 1] - 2.0 * u[id] + u[id - 1]) / (DX * DX);
+                    double d2udz2 = (u[id + NX] - 2.0 * u[id] + u[id - NX]) / (DZ * DZ);
+
+                    u_new[id] = 2.0 * u[id] - u_old[id] + vel[id] * vel[id] * dt2 * (d2udx2 + d2udz2);
+                }
+            }
+
+            int source_id = SZ * NX + SX;
+            
+            // Injeção da fonte na CPU ou atualização direta via target update se necessário
+            // Para simplificar o fluxo de controle neste exemplo estruturado:
+            #pragma omp target update from(u_new[source_id]) if(use_gpu)
+            u_new[source_id] += ricker(t, f0);
+            #pragma omp target update to(u_new[source_id]) if(use_gpu)
+
+            if (salvar_arquivos &amp;&amp; receiver) {
+                #pragma omp target update from(u_new[0:total_points]) if(use_gpu)
+                int receiver_id = RZ * NX + RX;
+                fprintf(receiver, "%lf %lf\n", t, u_new[receiver_id]);
+
+                char nome[100];
+                sprintf(nome, "wavefield_%04d.bin", it);
+                salva_binario(nome, u_new);
+            }
+
+            // Ponteiros de troca locais (na prática em GPU avançada costuma-se alternar ponteiros, 
+            // aqui simulamos a cópia/atualização dos ponteiros lógicos no host/device)
+            double *tmp = u_old;
+            u_old = u;
+            u = u_new;
+            u_new = tmp;
+            
+            #pragma omp target update to(u[0:total_points], u_old[0:total_points]) if(use_gpu)
+        }
+    }
+
+    double end_time = get_time_sec();
+
+    if (receiver) fclose(receiver);
+    free(vel);
+    free(u);
+    free(u_old);
+    free(u_new);
+
+    return end_time - start_time;
+}
+
+int main() {
+    printf("[i] Malha: %d x %d | Passos: %d\n", NX, NZ, NT);
+    printf("=============================================================\n");
+    printf("RESULTADOS DE DESEMPENHO (OPENMP OFFLOADING - GPU)\n");
+    printf("=============================================================\n");
+
+    double time_nao_otimizada = run_simulation_gpu_nao_otimizada(0);
+    double time_otimizada = run_simulation_gpu_otimizada(0);
+
+    printf("Versao Nao Otimizada (Map por iteracao) : %.6f segundos\n", time_nao_otimizada);
+    printf("Versao Otimizada    (Target Data)       : %.6f segundos\n", time_otimizada);
+    
+    if (time_otimizada &gt; 0) {
+        printf("Speedup da Otimizacao (Target Data)     : %.2fx\n", time_nao_otimizada / time_otimizada);
+    }
+
+    printf("\nFinished execution of job13\n");
+
+    return 0;
+}
+</pre>
+
+<pre>
+=== FILE: job13/data/output_2210013.log ===
+
+#############################################################
+EXECUTING WORKER FOR JOB13 (GPU OFFLOADING)
+#############################################################
+[i] Rodando no: gpunode2.npad.internal
+[i] GPU Alocada: 0
+[i] Malha: 2000 x 1000 | Passos: 5000
+=============================================================
+RESULTADOS DE DESEMPENHO (OPENMP OFFLOADING - GPU)
+=============================================================
+Versao Nao Otimizada (Map por iteracao) : 23.619590 segundos
+Versao Otimizada    (Target Data)       : 8.909780 segundos
+Speedup da Otimizacao (Target Data)     : 2.65x
+
+Finished execution of job13
+
+Todos os experimentos de GPU foram concluídos com sucesso!
+</pre>
+
+<pre>
+=== FILE: job14/job14.cu ===
+
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;math.h&gt;
+#include &lt;time.h&gt;
+#include &lt;cuda_runtime.h&gt;
+
+// Tamanho padrao da malha
+#define NX 2000     // eixo x
+#define NZ 1000     // eixo y
+#define NT 5000     // eixo t
+
+// Espacamento entre pontos
+#define DX 10.0     // eixo x
+#define DZ 10.0     // eixo y
+#define DT 0.001    // eixo t
+
+// Velocidade de propagacao da onda
+#define VELOCIDADE 2000.0
+
+// Posicao da fonte
+#define SX 100
+#define SZ 50
+
+// Posicao do receptor
+#define RX 150
+#define RZ 50
+
+#define PI 3.14159265358979323846
+
+// Funcao auxiliar de tratamento de erros CUDA
+#define CHECK_CUDA(call)                                                       \
+    do {                                                                       \
+        cudaError_t err = call;                                                \
+        if (err != cudaSuccess) {                                              \
+            fprintf(stderr, "CUDA Error em %s:%d - %s\n",                      \
+                    __FILE__, __LINE__, cudaGetErrorString(err));              \
+            exit(EXIT_FAILURE);                                                \
+        }                                                                      \
+    } while (0)
+
+// Wavelet Ricker
+__host__ __device__ double ricker(double t, double f0) {
+    double t0   = 1.0 / f0;
+    double x    = PI * f0 * (t - t0);
+    return (1.0 - 2.0 * x * x) * exp(-x * x);
+}
+
+double get_time_sec(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &amp;ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+// Kernel CUDA para atualizacao do campo de onda (Diferencas Finitas 2D)
+__global__ void wave_kernel(const double *vel, const double *u, const double *u_old, double *u_new, int nx, int nz, double dx, double dz, double dt) {
+    int ix = blockIdx.x * blockDim.x + threadIdx.x;
+    int iz = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (ix &gt;= 1 &amp;&amp; ix &lt; nx - 1 &amp;&amp; iz &gt;= 1 &amp;&amp; iz &lt; nz - 1) {
+        int id      = iz * nx + ix;
+        double dt2  = dt * dt;
+
+        double d2udx2 = (u[id + 1]  - 2.0 * u[id] + u[id - 1])  / (dx * dx);
+        double d2udz2 = (u[id + nx] - 2.0 * u[id] + u[id - nx]) / (dz * dz);
+
+        u_new[id] = 2.0 * u[id] - u_old[id] + vel[id] * vel[id] * dt2 * (d2udx2 + d2udz2);
+    }
+}
+
+// Kernel para injetar a fonte Ricker diretamente na GPU
+__global__ void inject_source_kernel(double *u_new, int source_id, double t, double f0) {
+    if (threadIdx.x == 0 &amp;&amp; blockIdx.x == 0) {
+        u_new[source_id] += ricker(t, f0);
+    }
+}
+
+// Inicializa o modelo de velocidade
+void inicializa_modelo(double *vel, int nx, int nz) {
+    for (int iz = 0; iz &lt; nz; iz++) {
+        for (int ix = 0; ix &lt; nx; ix++) {
+            vel[iz * nx + ix] = VELOCIDADE;
+        }
+    }
+}
+
+// -----------------------------------------------------------------
+// VERSAO 1: MEMORIA UNIFICADA (cudaMallocManaged)
+// -----------------------------------------------------------------
+double run_simulation_unified_memory(int nx, int nz, int nt, int salvar_arquivos, double *time_transfer_out) {
+    size_t bytes = (size_t)nx * nz * sizeof(double);
+    long total_points = (long)nx * nz;
+
+    double *vel, *u, *u_old, *u_new;
+
+    double t_trans_start = get_time_sec();
+    CHECK_CUDA(cudaMallocManaged(&amp;vel, bytes));
+    CHECK_CUDA(cudaMallocManaged(&amp;u, bytes));
+    CHECK_CUDA(cudaMallocManaged(&amp;u_old, bytes));
+    CHECK_CUDA(cudaMallocManaged(&amp;u_new, bytes));
+
+    inicializa_modelo(vel, nx, nz);
+    for (long i = 0; i &lt; total_points; i++) {
+        u[i] = 0.0;
+        u_old[i] = 0.0;
+        u_new[i] = 0.0;
+    }
+    double t_trans_end = get_time_sec();
+    *time_transfer_out = t_trans_end - t_trans_start;
+
+    dim3 block(16, 16);
+    dim3 grid((nx + block.x - 1) / block.x, (nz + block.y - 1) / block.y);
+
+    int source_id = SZ * nx + SX;
+    double f0 = 20.0;
+
+    double start_time = get_time_sec();
+
+    for (int it = 0; it &lt; nt; it++) {
+        double t = it * DT;
+
+        wave_kernel&lt;&lt;&lt;grid, block&gt;&gt;&gt;(vel, u, u_old, u_new, nx, nz, DX, DZ, DT);
+        inject_source_kernel&lt;&lt;&lt;1, 1&gt;&gt;&gt;(u_new, source_id, t, f0);
+        CHECK_CUDA(cudaGetLastError());
+
+        // Alterna os ponteiros
+        double *tmp = u_old;
+        u_old = u;
+        u = u_new;
+        u_new = tmp;
+    }
+
+    CHECK_CUDA(cudaDeviceSynchronize());
+    double end_time = get_time_sec();
+
+    CHECK_CUDA(cudaFree(vel));
+    CHECK_CUDA(cudaFree(u));
+    CHECK_CUDA(cudaFree(u_old));
+    CHECK_CUDA(cudaFree(u_new));
+
+    return end_time - start_time;
+}
+
+// -----------------------------------------------------------------
+// VERSAO 2: GERENCIAMENTO EXPLICITO DE MEMORIA (cudaMalloc / cudaMemcpy)
+// -----------------------------------------------------------------
+double run_simulation_explicit_memory(int nx, int nz, int nt, int salvar_arquivos, double *time_transfer_out) {
+    size_t bytes = (size_t)nx * nz * sizeof(double);
+
+    // Alocacao no Host
+    double *h_vel = (double *)malloc(bytes);
+    double *h_u   = (double *)calloc(nx * nz, sizeof(double));
+    double *h_u_old = (double *)calloc(nx * nz, sizeof(double));
+    double *h_u_new = (double *)calloc(nx * nz, sizeof(double));
+
+    inicializa_modelo(h_vel, nx, nz);
+
+    // Alocacao no Device
+    double *d_vel, *d_u, *d_u_old, *d_u_new;
+    CHECK_CUDA(cudaMalloc((void **)&amp;d_vel, bytes));
+    CHECK_CUDA(cudaMalloc((void **)&amp;d_u, bytes));
+    CHECK_CUDA(cudaMalloc((void **)&amp;d_u_old, bytes));
+    CHECK_CUDA(cudaMalloc((void **)&amp;d_u_new, bytes));
+
+    double t_trans_start = get_time_sec();
+    // Transferencia inicial H2D
+    CHECK_CUDA(cudaMemcpy(d_vel, h_vel, bytes, cudaMemcpyHostToDevice));
+    CHECK_CUDA(cudaMemcpy(d_u, h_u, bytes, cudaMemcpyHostToDevice));
+    CHECK_CUDA(cudaMemcpy(d_u_old, h_u_old, bytes, cudaMemcpyHostToDevice));
+    CHECK_CUDA(cudaMemcpy(d_u_new, h_u_new, bytes, cudaMemcpyHostToDevice));
+    double t_trans_end = get_time_sec();
+
+    dim3 block(16, 16);
+    dim3 grid((nx + block.x - 1) / block.x, (nz + block.y - 1) / block.y);
+
+    int source_id = SZ * nx + SX;
+    double f0 = 20.0;
+
+    double start_time = get_time_sec();
+
+    for (int it = 0; it &lt; nt; it++) {
+        double t = it * DT;
+
+        wave_kernel&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_vel, d_u, d_u_old, d_u_new, nx, nz, DX, DZ, DT);
+        inject_source_kernel&lt;&lt;&lt;1, 1&gt;&gt;&gt;(d_u_new, source_id, t, f0);
+
+        // Alternancia de ponteiros locais no Device (evita copias de dados entre iteracoes)
+        double *tmp = d_u_old;
+        d_u_old = d_u;
+        d_u = d_u_new;
+        d_u_new = tmp;
+    }
+
+    CHECK_CUDA(cudaDeviceSynchronize());
+    double end_time = get_time_sec();
+
+    // Transferencia final D2H dos resultados (se necessario)
+    double t_back_start = get_time_sec();
+    CHECK_CUDA(cudaMemcpy(h_u, d_u, bytes, cudaMemcpyDeviceToHost));
+    double t_back_end = get_time_sec();
+
+    *time_transfer_out = (t_trans_end - t_trans_start) + (t_back_end - t_back_start);
+
+    // Liberacao da memoria
+    free(h_vel); free(h_u); free(h_u_old); free(h_u_new);
+    CHECK_CUDA(cudaFree(d_vel));
+    CHECK_CUDA(cudaFree(d_u));
+    CHECK_CUDA(cudaFree(d_u_old));
+    CHECK_CUDA(cudaFree(d_u_new));
+
+    return end_time - start_time;
+}
+
+int main(int argc, char **argv) {
+    int nx = NX, nz = NZ, nt = NT;
+    if (argc &gt;= 3) {
+        nx = atoi(argv[1]);
+        nz = atoi(argv[2]);
+    }
+    if (argc &gt;= 4) {
+        nt = atoi(argv[3]);
+    }
+
+    printf("[i] Malha: %d x %d | Passos: %d\n", nx, nz, nt);
+    printf("=============================================================\n");
+    printf("RESULTADOS DE DESEMPENHO (CUDA GPU)\n");
+    printf("=============================================================\n");
+
+    double t_trans_um = 0.0, t_trans_exp = 0.0;
+
+    double time_um  = run_simulation_unified_memory(nx, nz, nt, 0, &amp;t_trans_um);
+    double time_exp = run_simulation_explicit_memory(nx, nz, nt, 0, &amp;t_trans_exp);
+
+    printf("Versao Memoria Unificada (Unified Memory) : %.6f s (Overhead Transf: %.6f s)\n", time_um, t_trans_um);
+    printf("Versao Gerenciamento Explicito           : %.6f s (Tempo Transf H2D+D2H: %.6f s)\n", time_exp, t_trans_exp);
+
+    if (time_exp &gt; 0) {
+        printf("Diferenca relativa (Exp vs UM)             : %.2fx\n", time_um / time_exp);
+    }
+
+    printf("\nExecution completed successfully.\n");
+    return 0;
+}</pre>
+
+<pre>
+=== FILE: job14/data/output_2216516.log ===
+
+#############################################################
+EXECUTING WORKER FOR JOB14 (CUDA WAVE SIMULATION)
+#############################################################
+[i] Rodando no: gpunode2.npad.internal
+[i] GPU Alocada: 0
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Thu_Sep_12_02:18:05_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.77
+Build cuda_12.6.r12.6/compiler.34841621_0
+--- EXPERIMENTO 1: Malha Pequena (500 x 500, NT=1000) ---
+[i] Malha: 500 x 500 | Passos: 1000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.527652 s (Overhead Transf: 0.409300 s)
+Versao Gerenciamento Explicito           : 0.011386 s (Tempo Transf H2D+D2H: 0.002610 s)
+Diferenca relativa (Exp vs UM)             : 46.34x
+
+Execution completed successfully.
+--- EXPERIMENTO 2: Malha Media (1000 x 1000, NT=5000) ---
+[i] Malha: 1000 x 1000 | Passos: 5000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.142174 s (Overhead Transf: 0.351877 s)
+Versao Gerenciamento Explicito           : 0.129162 s (Tempo Transf H2D+D2H: 0.009308 s)
+Diferenca relativa (Exp vs UM)             : 1.10x
+
+Execution completed successfully.
+--- EXPERIMENTO 3: Malha Grande (2000 x 1000, NT=5000 - Padrao) ---
+[i] Malha: 2000 x 1000 | Passos: 5000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.273423 s (Overhead Transf: 0.499436 s)
+Versao Gerenciamento Explicito           : 0.243458 s (Tempo Transf H2D+D2H: 0.014609 s)
+Diferenca relativa (Exp vs UM)             : 1.12x
+
+Execution completed successfully.
+--- EXPERIMENTO 4: Malha Muito Grande (4000 x 2000, NT=5000) ---
+[i] Malha: 4000 x 2000 | Passos: 5000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.940860 s (Overhead Transf: 1.308214 s)
+Versao Gerenciamento Explicito           : 0.861788 s (Tempo Transf H2D+D2H: 0.056854 s)
+Diferenca relativa (Exp vs UM)             : 1.09x
+
+Execution completed successfully.
+
+Todos os experimentos de GPU (CUDA) foram concluidos com sucesso!
+</pre>
+
+<pre>
+=== FILE: job15/job15.cu ===
+
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstdint&gt;
+#include &lt;cstring&gt;
+#include &lt;cmath&gt;
+#include &lt;chrono&gt;
+
+#include &lt;cuda_runtime.h&gt;
+#include &lt;npp.h&gt;
+
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
+
+#define BLUR_RADIUS 25
+#define BLUR_SIZE (2 * BLUR_RADIUS + 1)
+
+using Clock = std::chrono::steady_clock;
+static double seconds(Clock::time_point a, Clock::time_point b) {
+    return std::chrono::duration&lt;double&gt;(b - a).count();
+}
+
+/* Mantem exatamente a regra de borda do blur.c: somente pixels existentes
+   entram na soma; a quantidade varia nas bordas. */
+static void blur_sequential(const unsigned char *src, unsigned char *dst,
+                            int width, int height, int channels) {
+    for (int y = 0; y &lt; height; ++y) {
+        for (int x = 0; x &lt; width; ++x) {
+            for (int c = 0; c &lt; channels; ++c) {
+                unsigned int sum = 0;
+                unsigned int count = 0;
+                for (int dy = -BLUR_RADIUS; dy &lt;= BLUR_RADIUS; ++dy) {
+                    const int ny = y + dy;
+                    if (ny &lt; 0 || ny &gt;= height) continue;
+                    for (int dx = -BLUR_RADIUS; dx &lt;= BLUR_RADIUS; ++dx) {
+                        const int nx = x + dx;
+                        if (nx &lt; 0 || nx &gt;= width) continue;
+                        sum += src[((size_t)ny * width + nx) * channels + c];
+                        ++count;
+                    }
+                }
+                dst[((size_t)y * width + x) * channels + c] =
+                    (unsigned char)(sum / count);
+            }
+        }
+    }
+}
+
+/* Grid 2D: x mapeia colunas e y mapeia linhas.
+   Cada thread calcula todos os canais de um pixel. */
+__global__ void blur_kernel(const unsigned char *src, unsigned char *dst,
+                            int width, int height, int channels) {
+    const int x = blockIdx.x * blockDim.x + threadIdx.x;
+    const int y = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (x &gt;= width || y &gt;= height) return;
+
+    for (int c = 0; c &lt; channels; ++c) {
+        unsigned int sum = 0;
+        unsigned int count = 0;
+        for (int dy = -BLUR_RADIUS; dy &lt;= BLUR_RADIUS; ++dy) {
+            const int ny = y + dy;
+            if (ny &lt; 0 || ny &gt;= height) continue;
+            for (int dx = -BLUR_RADIUS; dx &lt;= BLUR_RADIUS; ++dx) {
+                const int nx = x + dx;
+                if (nx &lt; 0 || nx &gt;= width) continue;
+                sum += src[((size_t)ny * width + nx) * channels + c];
+                ++count;
+            }
+        }
+        dst[((size_t)y * width + x) * channels + c] =
+            (unsigned char)(sum / count);
+    }
+}
+
+/* Replica o tratamento de borda do código original para a faixa externa.
+   O miolo (onde a janela 51x51 cabe inteira) fica a cargo do NPP. */
+static void blur_edges_cpu(const unsigned char *src, unsigned char *dst,
+                           int width, int height, int channels) {
+    for (int y = 0; y &lt; height; ++y) {
+        for (int x = 0; x &lt; width; ++x) {
+            if (x &gt;= BLUR_RADIUS &amp;&amp; x &lt; width - BLUR_RADIUS &amp;&amp;
+                y &gt;= BLUR_RADIUS &amp;&amp; y &lt; height - BLUR_RADIUS) continue;
+
+            for (int c = 0; c &lt; channels; ++c) {
+                unsigned int sum = 0, count = 0;
+                for (int dy = -BLUR_RADIUS; dy &lt;= BLUR_RADIUS; ++dy) {
+                    int ny = y + dy;
+                    if (ny &lt; 0 || ny &gt;= height) continue;
+                    for (int dx = -BLUR_RADIUS; dx &lt;= BLUR_RADIUS; ++dx) {
+                        int nx = x + dx;
+                        if (nx &lt; 0 || nx &gt;= width) continue;
+                        sum += src[((size_t)ny * width + nx) * channels + c];
+                        ++count;
+                    }
+                }
+                dst[((size_t)y * width + x) * channels + c] =
+                    (unsigned char)(sum / count);
+            }
+        }
+    }
+}
+
+static void compare_images(const unsigned char *ref, const unsigned char *test,
+                           size_t n, const char *label) {
+    unsigned long long abs_sum = 0;
+    int max_diff = 0;
+    size_t different = 0;
+    for (size_t i = 0; i &lt; n; ++i) {
+        int d = abs((int)ref[i] - (int)test[i]);
+        abs_sum += (unsigned)d;
+        if (d) ++different;
+        if (d &gt; max_diff) max_diff = d;
+    }
+    printf("  Validacao %-8s: MAE=%.6f | max_diff=%d | pixels_canais_diferentes=%zu/%zu\n",
+           label, (double)abs_sum / (double)n, max_diff, different, n);
+}
+
+static void run_cuda(const unsigned char *h_src, unsigned char *h_dst,
+                     int width, int height, int channels,
+                     int block_x, int block_y, double *kernel_s,
+                     double *total_s) {
+    const size_t bytes = (size_t)width * height * channels;
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    cudaEvent_t start, stop;
+    cudaMalloc(&amp;d_src, bytes);
+    cudaMalloc(&amp;d_dst, bytes);
+    cudaMemcpy(d_src, h_src, bytes, cudaMemcpyHostToDevice);
+
+    dim3 block(block_x, block_y);
+    dim3 grid((width + block.x - 1) / block.x,
+              (height + block.y - 1) / block.y);
+
+    cudaEventCreate(&amp;start);
+    cudaEventCreate(&amp;stop);
+    cudaEventRecord(start);
+    blur_kernel&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_src, d_dst, width, height, channels);
+    cudaGetLastError();
+    cudaEventRecord(stop);
+    cudaEventSynchronize(stop);
+    float ms = 0.0f;
+    cudaEventElapsedTime(&amp;ms, start, stop);
+    *kernel_s = ms / 1000.0;
+
+    cudaMemcpy(h_dst, d_dst, bytes, cudaMemcpyDeviceToHost);
+    *total_s = 0; // definido pelo cronometro externo abaixo; reservado para interface
+    cudaEventDestroy(start);
+    cudaEventDestroy(stop);
+    cudaFree(d_src);
+    cudaFree(d_dst);
+}
+
+static void run_npp_rgb(const unsigned char *h_src, unsigned char *h_dst,
+                        int width, int height, double *filter_s,
+                        double *total_s) {
+    const int channels = 3;
+    const size_t bytes = (size_t)width * height * channels;
+    const int step = width * channels;
+    unsigned char *d_src = nullptr, *d_dst = nullptr;
+    cudaMalloc(&amp;d_src, bytes);
+    cudaMalloc(&amp;d_dst, bytes);
+    cudaMemcpy(d_src, h_src, bytes, cudaMemcpyHostToDevice);
+
+    // Inicializa destino com a entrada; a borda sera sobrescrita pela rotina CPU.
+    cudaMemcpy(d_dst, d_src, bytes, cudaMemcpyDeviceToDevice);
+
+    const int inner_w = width - 2 * BLUR_RADIUS;
+    const int inner_h = height - 2 * BLUR_RADIUS;
+    *filter_s = 0.0;
+
+    if (inner_w &gt; 0 &amp;&amp; inner_h &gt; 0) {
+        NppiSize roi = { inner_w, inner_h };
+        NppiSize mask = { BLUR_SIZE, BLUR_SIZE };
+        NppiPoint anchor = { BLUR_RADIUS, BLUR_RADIUS };
+        cudaEvent_t start, stop;
+        cudaEventCreate(&amp;start);
+        cudaEventCreate(&amp;stop);
+
+        // Os ponteiros iniciam no pixel (25,25), primeiro centro cuja mascara
+        // inteira esta dentro da imagem. O destino usa o mesmo deslocamento.
+        const size_t offset = ((size_t)BLUR_RADIUS * width + BLUR_RADIUS) * channels;
+        cudaEventRecord(start);
+        nppiFilterBox_8u_C3R(
+            d_src + offset, step, d_dst + offset, step, roi, mask, anchor);
+        cudaEventRecord(stop);
+        cudaEventSynchronize(stop);
+        float ms = 0.0f;
+        cudaEventElapsedTime(&amp;ms, start, stop);
+        *filter_s = ms / 1000.0;
+        cudaEventDestroy(start);
+        cudaEventDestroy(stop);
+    }
+
+    // Traz o resultado parcial, completa a borda usando a mesma regra sequencial
+    // e copia o resultado final para o buffer do host.
+    cudaMemcpy(h_dst, d_dst, bytes, cudaMemcpyDeviceToHost);
+    blur_edges_cpu(h_src, h_dst, width, height, channels);
+    *total_s = 0; // definido pelo cronometro externo abaixo
+    cudaFree(d_src);
+    cudaFree(d_dst);
+}
+
+int main(int argc, char **argv) {
+    if (argc &lt; 3 || argc &gt; 5) {
+        fprintf(stderr, "Uso: %s entrada_imagem saida_prefixo [block_x=16] [block_y=16]\n", argv[0]);
+        return EXIT_FAILURE;
+    }
+
+    const int block_x = (argc &gt;= 4) ? atoi(argv[3]) : 16;
+    const int block_y = (argc &gt;= 5) ? atoi(argv[4]) : 16;
+    if (block_x &lt;= 0 || block_y &lt;= 0 || block_x * block_y &gt; 1024) {
+        fprintf(stderr, "Dimensoes de bloco invalidas (limite de 1024 threads por bloco).\n");
+        return EXIT_FAILURE;
+    }
+
+    int width = 0, height = 0, original_channels = 0;
+    // Forca RGB para usar uma representacao intercalada C3, suportada pelo NPP.
+    unsigned char *input = stbi_load(argv[1], &amp;width, &amp;height, &amp;original_channels, 3);
+    if (!input) {
+        fprintf(stderr, "Falha ao abrir imagem: %s\n", stbi_failure_reason());
+        return EXIT_FAILURE;
+    }
+
+    const int channels = 3;
+    const size_t bytes = (size_t)width * height * channels;
+    unsigned char *seq = (unsigned char*)malloc(bytes);
+    unsigned char *cuda_out = (unsigned char*)malloc(bytes);
+    unsigned char *npp_out = (unsigned char*)malloc(bytes);
+    if (!seq || !cuda_out || !npp_out) {
+        fprintf(stderr, "Falha ao alocar memoria no host.\n");
+        stbi_image_free(input); free(seq); free(cuda_out); free(npp_out);
+        return EXIT_FAILURE;
+    }
+
+    printf("Imagem: %d x %d | canais no arquivo: %d | processamento: RGB\n",
+           width, height, original_channels);
+    printf("Filtro: box %dx%d | bloco CUDA: %dx%d\n",
+           BLUR_SIZE, BLUR_SIZE, block_x, block_y);
+    printf("CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s\n");
+
+    auto t0 = Clock::now();
+    blur_sequential(input, seq, width, height, channels);
+    auto t1 = Clock::now();
+    const double seq_s = seconds(t0, t1);
+    printf("Sequencial CPU: %.6f s\n", seq_s);
+
+    double cuda_kernel_s = 0.0, cuda_total_s = 0.0;
+    t0 = Clock::now();
+    run_cuda(input, cuda_out, width, height, channels, block_x, block_y,
+             &amp;cuda_kernel_s, &amp;cuda_total_s);
+    t1 = Clock::now();
+    cuda_total_s = seconds(t0, t1);
+    printf("CUDA kernel: %.6f s | CUDA total (H2D+kernel+D2H+alocacao): %.6f s\n",
+           cuda_kernel_s, cuda_total_s);
+    compare_images(seq, cuda_out, bytes, "CUDA");
+
+    double npp_filter_s = 0.0, npp_total_s = 0.0;
+    t0 = Clock::now();
+    run_npp_rgb(input, npp_out, width, height, &amp;npp_filter_s, &amp;npp_total_s);
+    t1 = Clock::now();
+    npp_total_s = seconds(t0, t1);
+    printf("NPP filtro: %.6f s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): %.6f s\n",
+           npp_filter_s, npp_total_s);
+    compare_images(seq, npp_out, bytes, "NPP");
+
+    if (cuda_total_s &gt; 0.0)
+        printf("Speedup CPU/CUDA total: %.2fx\n", seq_s / cuda_total_s);
+    if (npp_total_s &gt; 0.0)
+        printf("Speedup CPU/NPP total:  %.2fx\n", seq_s / npp_total_s);
+
+    char path[1024];
+    snprintf(path, sizeof(path), "%s_sequential.jpg", argv[2]);
+    if (!stbi_write_jpg(path, width, height, channels, seq, 95)) {
+        fprintf(stderr, "Erro ao salvar %s\n", path); return EXIT_FAILURE;
+    }
+    snprintf(path, sizeof(path), "%s_cuda.jpg", argv[2]);
+    if (!stbi_write_jpg(path, width, height, channels, cuda_out, 95)) {
+        fprintf(stderr, "Erro ao salvar %s\n", path); return EXIT_FAILURE;
+    }
+    snprintf(path, sizeof(path), "%s_npp.jpg", argv[2]);
+    if (!stbi_write_jpg(path, width, height, channels, npp_out, 95)) {
+        fprintf(stderr, "Erro ao salvar %s\n", path); return EXIT_FAILURE;
+    }
+
+    printf("CSV: %d,%d,%d,%d,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+           width, height, block_x, block_y, seq_s, cuda_kernel_s,
+           cuda_total_s, npp_filter_s, npp_total_s);
+
+    stbi_image_free(input);
+    free(seq); free(cuda_out); free(npp_out);
+    return EXIT_SUCCESS;
+}
+</pre>
+
+<pre>
+=== FILE: job15/data/output_2278612.log ===
+
+============================================================
+BLUR CUDA + NPP
+[i] Host: gpunode2.npad.internal
+[i] GPU: 0
+[i] Imagem: data/input.jpg
+============================================================
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Thu_Sep_12_02:18:05_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.77
+Build cuda_12.6.r12.6/compiler.34841621_0
+stb_image.h(4276): warning #550-D: variable "old_limit" was set but never used
+     unsigned int cur, limit, old_limit;
+                              ^
+
+Remark: The warnings can be suppressed with "-diag-suppress &lt;warning-number&gt;"
+
+stb_image.h(5185): warning #550-D: variable "idata_limit_old" was set but never used
+                 stbi__uint32 idata_limit_old = idata_limit;
+                              ^
+
+stb_image.h(6972): warning #550-D: variable "out_size" was set but never used
+        int out_size = 0;
+            ^
+
+stb_image.h(6973): warning #550-D: variable "delays_size" was set but never used
+        int delays_size = 0;
+            ^
+
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+
+--- Bloco 8x8 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 8x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.122624 s
+CUDA kernel: 0.375707 s | CUDA total (H2D+kernel+D2H+alocacao): 0.734684 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.187490 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.504822 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 167.59x
+Speedup CPU/NPP total:  49.15x
+CSV: 5184,3888,8,8,123.122624,0.375707,0.734684,0.187490,2.504822\n
+--- Bloco 16x16 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 16x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.119530 s
+CUDA kernel: 0.137288 s | CUDA total (H2D+kernel+D2H+alocacao): 0.511674 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057183 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.374504 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 240.62x
+Speedup CPU/NPP total:  51.85x
+CSV: 5184,3888,16,16,123.119530,0.137288,0.511674,0.057183,2.374504\n
+--- Bloco 32x8 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x8
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.130974 s
+CUDA kernel: 0.212453 s | CUDA total (H2D+kernel+D2H+alocacao): 0.809058 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057550 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.372072 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 152.19x
+Speedup CPU/NPP total:  51.91x
+CSV: 5184,3888,32,8,123.130974,0.212453,0.809058,0.057550,2.372072\n
+--- Bloco 32x16 ---
+Imagem: 5184 x 3888 | canais no arquivo: 3 | processamento: RGB
+Filtro: box 51x51 | bloco CUDA: 32x16
+CSV: width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+Sequencial CPU: 123.116653 s
+CUDA kernel: 0.131953 s | CUDA total (H2D+kernel+D2H+alocacao): 0.492798 s
+  Validacao CUDA    : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+NPP filtro: 0.057430 s | NPP total (H2D+filtro+D2H+borda CPU+alocacao): 2.380923 s
+  Validacao NPP     : MAE=0.000000 | max_diff=0 | pixels_canais_diferentes=0/60466176
+Speedup CPU/CUDA total: 249.83x
+Speedup CPU/NPP total:  51.71x
+CSV: 5184,3888,32,16,123.116653,0.131953,0.492798,0.057430,2.380923\n
+Execucao concluida. Resultados em data/results_2278612.txt
+</pre>
+
+<pre>
+=== FILE: job15/data/results_2278612.csv ===
+
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,8,8,123.122624,0.375707,0.734684,0.187490,2.504822\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,16,16,123.119530,0.137288,0.511674,0.057183,2.374504\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,32,8,123.130974,0.212453,0.809058,0.057550,2.372072\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,32,16,123.116653,0.131953,0.492798,0.057430,2.380923\n
+</pre>
+
+<pre>
+=== FILE: job16/job16.cu ===
+
+#include &lt;cuda_runtime.h&gt;
+
+#include &lt;algorithm&gt;
+#include &lt;chrono&gt;
+#include &lt;cmath&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+#include &lt;fstream&gt;
+#include &lt;iomanip&gt;
+#include &lt;iostream&gt;
+#include &lt;limits&gt;
+#include &lt;random&gt;
+#include &lt;string&gt;
+#include &lt;vector&gt;
+
+__global__ void vector_sum_kernel(const float* A, const float* B,
+                                  float* C, size_t n) {
+    size_t i = static_cast&lt;size_t&gt;(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t stride = static_cast&lt;size_t&gt;(blockDim.x) * gridDim.x;
+
+    // Grid-stride loop: permite limitar a grid ao número de blocos
+    // que mantém os SMs ocupados, sem deixar elementos sem processamento.
+    for (; i &lt; n; i += stride) {
+        if ((i &amp; 1u) == 0u)
+            C[i] = 2.0f * A[i] + B[i];
+        else
+            C[i] = A[i] + 3.0f * B[i];
+    }
+}
+
+static double seconds_since(
+    const std::chrono::steady_clock::time_point&amp; start) {
+    return std::chrono::duration&lt;double&gt;(
+        std::chrono::steady_clock::now() - start).count();
+}
+
+static int iterations_for(size_t n) {
+    if (n &lt;= (1u &lt;&lt; 10)) return 2000;
+    if (n &lt;= (1u &lt;&lt; 20)) return 200;
+    return 30;
+}
+
+static void cpu_reference(const std::vector&lt;float&gt;&amp; A,
+                          const std::vector&lt;float&gt;&amp; B,
+                          std::vector&lt;float&gt;&amp; C,
+                          double&amp; elapsed) {
+    const auto start = std::chrono::steady_clock::now();
+    for (size_t i = 0; i &lt; A.size(); ++i) {
+        C[i] = ((i &amp; 1u) == 0u)
+            ? 2.0f * A[i] + B[i]
+            : A[i] + 3.0f * B[i];
+    }
+    elapsed = seconds_since(start);
+}
+
+struct ConfigResult {
+    int block;
+    unsigned int grid;
+    int active_blocks_per_sm;
+    double occupancy_percent;
+    double kernel_seconds;
+    double h2d_seconds;
+    double d2h_seconds;
+    double total_seconds;
+    double max_error;
+    bool correct;
+};
+
+static ConfigResult run_configuration(
+    const std::vector&lt;float&gt;&amp; A,
+    const std::vector&lt;float&gt;&amp; B,
+    const std::vector&lt;float&gt;&amp; reference,
+    int block_size,
+    const cudaDeviceProp&amp; prop,
+    int iterations) {
+
+    const size_t n = A.size();
+    float *dA = nullptr, *dB = nullptr, *dC = nullptr;
+    const size_t bytes = n * sizeof(float);
+
+    cudaMalloc(&amp;dA, bytes);;
+    cudaMalloc(&amp;dB, bytes);;
+    cudaMalloc(&amp;dC, bytes);;
+
+    int active_blocks = 0;
+    cudaOccupancyMaxActiveBlocksPerMultiprocessor(
+        &amp;active_blocks, vector_sum_kernel, block_size, 0);;
+
+    // Uma quantidade de blocos residente suficiente para ocupar os SMs.
+    // O kernel usa grid-stride loop para cobrir o vetor inteiro.
+    size_t needed_blocks = (n + static_cast&lt;size_t&gt;(block_size) - 1) /
+                           static_cast&lt;size_t&gt;(block_size);
+    size_t occupancy_grid = static_cast&lt;size_t&gt;(prop.multiProcessorCount) *
+                            static_cast&lt;size_t&gt;(active_blocks);
+    size_t grid_size = std::min(needed_blocks, occupancy_grid);
+    grid_size = std::max&lt;size_t&gt;(grid_size, 1);
+    grid_size = std::min&lt;size_t&gt;(grid_size,
+                                 static_cast&lt;size_t&gt;(prop.maxGridSize[0]));
+    const unsigned int grid = static_cast&lt;unsigned int&gt;(grid_size);
+
+    cudaEvent_t start, stop;
+    cudaEventCreate(&amp;start);;
+    cudaEventCreate(&amp;stop);;
+
+    // Transferência host -&gt; device.
+    cudaEventRecord(start);;
+    cudaMemcpy(dA, A.data(), bytes, cudaMemcpyHostToDevice);;
+    cudaMemcpy(dB, B.data(), bytes, cudaMemcpyHostToDevice);;
+    cudaEventRecord(stop);;
+    cudaEventSynchronize(stop);;
+    float h2d_ms = 0.0f;
+    cudaEventElapsedTime(&amp;h2d_ms, start, stop);;
+
+    // Aquecimento: excluído da medição.
+    vector_sum_kernel&lt;&lt;&lt;grid, block_size&gt;&gt;&gt;(dA, dB, dC, n);
+    ;
+    cudaDeviceSynchronize();;
+
+    // Média do tempo do kernel em várias execuções.
+    cudaEventRecord(start);;
+    for (int it = 0; it &lt; iterations; ++it)
+        vector_sum_kernel&lt;&lt;&lt;grid, block_size&gt;&gt;&gt;(dA, dB, dC, n);
+    ;
+    cudaEventRecord(stop);;
+    cudaEventSynchronize(stop);;
+    float kernel_ms_total = 0.0f;
+    cudaEventElapsedTime(&amp;kernel_ms_total, start, stop);;
+    const double kernel_seconds =
+        (static_cast&lt;double&gt;(kernel_ms_total) / 1000.0) / iterations;
+
+    std::vector&lt;float&gt; output(n);
+    cudaEventRecord(start);;
+    cudaMemcpy(output.data(), dC, bytes, cudaMemcpyDeviceToHost);;
+    cudaEventRecord(stop);;
+    cudaEventSynchronize(stop);;
+    float d2h_ms = 0.0f;
+    cudaEventElapsedTime(&amp;d2h_ms, start, stop);;
+
+    double max_error = 0.0;
+    bool correct = true;
+    for (size_t i = 0; i &lt; n; ++i) {
+        const double error = std::fabs(
+            static_cast&lt;double&gt;(output[i]) - reference[i]);
+        max_error = std::max(max_error, error);
+        if (error &gt; 1e-5) correct = false;
+    }
+
+    ConfigResult result{};
+    result.block = block_size;
+    result.grid = grid;
+    result.active_blocks_per_sm = active_blocks;
+    result.occupancy_percent =
+        100.0 * active_blocks * block_size / prop.maxThreadsPerMultiProcessor;
+    result.kernel_seconds = kernel_seconds;
+    result.h2d_seconds = h2d_ms / 1000.0;
+    result.d2h_seconds = d2h_ms / 1000.0;
+    result.total_seconds =
+        result.h2d_seconds + result.kernel_seconds + result.d2h_seconds;
+    result.max_error = max_error;
+    result.correct = correct;
+
+    cudaEventDestroy(start);;
+    cudaEventDestroy(stop);;
+    cudaFree(dA);;
+    cudaFree(dB);;
+    cudaFree(dC);;
+    return result;
+}
+
+int main(int argc, char** argv) {
+    std::vector&lt;size_t&gt; sizes = {
+        1u &lt;&lt; 10,       // pequeno: 1.024 elementos
+        1u &lt;&lt; 20,       // médio: 1.048.576 elementos
+        1u &lt;&lt; 24        // grande: 16.777.216 elementos
+    };
+
+    if (argc &gt; 1) {
+        sizes.clear();
+        for (int i = 1; i &lt; argc; ++i) {
+            char* end = nullptr;
+            unsigned long long value = std::strtoull(argv[i], &amp;end, 10);
+            if (!end || *end != '\0' || value == 0) {
+                std::fprintf(stderr, "Tamanho inválido: %s\n", argv[i]);
+                return EXIT_FAILURE;
+            }
+            sizes.push_back(static_cast&lt;size_t&gt;(value));
+        }
+    }
+
+    int device = 0;
+    cudaGetDevice(&amp;device);;
+    cudaDeviceProp prop{};
+    cudaGetDeviceProperties(&amp;prop, device);;
+
+    int auto_min_grid = 0;
+    int auto_block = 0;
+    cudaOccupancyMaxPotentialBlockSize(
+        &amp;auto_min_grid, &amp;auto_block, vector_sum_kernel, 0, 0);;
+
+    auto_block = std::max(static_cast&lt;int&gt;(prop.warpSize),
+                          std::min(auto_block, prop.maxThreadsPerBlock));
+    auto_block = (auto_block / prop.warpSize) * prop.warpSize;
+
+    std::cout &lt;&lt; "============================================================\n";
+    std::cout &lt;&lt; "JOB16 - SOMA DE VETORES CUDA\n";
+    std::cout &lt;&lt; "GPU: " &lt;&lt; prop.name &lt;&lt; "\n";
+    std::cout &lt;&lt; "Compute capability: " &lt;&lt; prop.major &lt;&lt; "." &lt;&lt; prop.minor &lt;&lt; "\n";
+    std::cout &lt;&lt; "SMs: " &lt;&lt; prop.multiProcessorCount &lt;&lt; "\n";
+    std::cout &lt;&lt; "Warp size: " &lt;&lt; prop.warpSize &lt;&lt; "\n";
+    std::cout &lt;&lt; "Max threads/block: " &lt;&lt; prop.maxThreadsPerBlock &lt;&lt; "\n";
+    std::cout &lt;&lt; "Max threads/SM: " &lt;&lt; prop.maxThreadsPerMultiProcessor &lt;&lt; "\n";
+    std::cout &lt;&lt; "Block sugerido pela API de occupancy: " &lt;&lt; auto_block &lt;&lt; "\n";
+    std::cout &lt;&lt; "============================================================\n";
+
+    std::ofstream csv("data/job16_results.csv");
+    if (!csv) {
+        std::cerr &lt;&lt; "Não foi possível criar data/job16_results.csv\n";
+        return EXIT_FAILURE;
+    }
+    csv &lt;&lt; "n,block_size,grid_size,active_blocks_per_sm,estimated_occupancy_percent,"
+           "cpu_s,kernel_s,h2d_s,d2h_s,gpu_total_s,max_error,correct\n";
+    csv &lt;&lt; std::setprecision(9);
+
+    std::vector&lt;int&gt; blocks = {128, 256, 512, 1024};
+    if (std::find(blocks.begin(), blocks.end(), auto_block) == blocks.end())
+        blocks.push_back(auto_block);
+
+    for (size_t n : sizes) {
+        std::cout &lt;&lt; "\n--- Vetor com " &lt;&lt; n &lt;&lt; " elementos ---\n";
+        std::vector&lt;float&gt; A(n), B(n), reference(n);
+        std::mt19937 generator(12345);
+        std::uniform_real_distribution&lt;float&gt; distribution(-100.0f, 100.0f);
+        for (size_t i = 0; i &lt; n; ++i) {
+            A[i] = distribution(generator);
+            B[i] = distribution(generator);
+        }
+
+        double cpu_seconds = 0.0;
+        cpu_reference(A, B, reference, cpu_seconds);
+        std::cout &lt;&lt; "CPU sequencial: " &lt;&lt; cpu_seconds &lt;&lt; " s\n";
+        std::cout &lt;&lt; "block,grid,active_blocks/SM,occupancy_est.,kernel_s,H2D_s,D2H_s,total_s,max_error,status\n";
+
+        for (int block : blocks) {
+            if (block &gt; prop.maxThreadsPerBlock) continue;
+            const int iterations = iterations_for(n);
+            ConfigResult r = run_configuration(
+                A, B, reference, block, prop, iterations);
+
+            std::cout &lt;&lt; r.block &lt;&lt; "," &lt;&lt; r.grid &lt;&lt; ","
+                      &lt;&lt; r.active_blocks_per_sm &lt;&lt; ","
+                      &lt;&lt; r.occupancy_percent &lt;&lt; "%,"
+                      &lt;&lt; r.kernel_seconds &lt;&lt; ","
+                      &lt;&lt; r.h2d_seconds &lt;&lt; ","
+                      &lt;&lt; r.d2h_seconds &lt;&lt; ","
+                      &lt;&lt; r.total_seconds &lt;&lt; ","
+                      &lt;&lt; r.max_error &lt;&lt; ","
+                      &lt;&lt; (r.correct ? "OK" : "ERRO") &lt;&lt; "\n";
+
+            csv &lt;&lt; n &lt;&lt; "," &lt;&lt; r.block &lt;&lt; "," &lt;&lt; r.grid &lt;&lt; ","
+                &lt;&lt; r.active_blocks_per_sm &lt;&lt; ","
+                &lt;&lt; r.occupancy_percent &lt;&lt; ","
+                &lt;&lt; cpu_seconds &lt;&lt; ","
+                &lt;&lt; r.kernel_seconds &lt;&lt; ","
+                &lt;&lt; r.h2d_seconds &lt;&lt; ","
+                &lt;&lt; r.d2h_seconds &lt;&lt; ","
+                &lt;&lt; r.total_seconds &lt;&lt; ","
+                &lt;&lt; r.max_error &lt;&lt; ","
+                &lt;&lt; (r.correct ? "1" : "0") &lt;&lt; "\n";
+
+            if (!r.correct) {
+                std::cerr &lt;&lt; "Falha de validação para N=" &lt;&lt; n
+                          &lt;&lt; ", bloco=" &lt;&lt; block &lt;&lt; "\n";
+                return EXIT_FAILURE;
+            }
+        }
+    }
+
+    csv.close();
+    std::cout &lt;&lt; "\nResultados gravados em data/job16_results.csv\n";
+    return EXIT_SUCCESS;
+}
+</pre>
+
+<pre>
+=== FILE: job16/data/job16_2278643.log ===
+
+============================================================
+JOB16 - CUDA VECTOR SUM
+Host: gpunode2.npad.internal
+Date: Fri Nov 20 18:04:19 -03 2026
+GPU allocation:
+Fri Nov 20 18:04:19 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 560.35.03              Driver Version: 560.35.03      CUDA Version: 12.6     |
+|-----------------------------------------+------------------------+----------------------+
+| GPU  Name                 Persistence-M | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA A100-SXM4-80GB          Off |   00000000:01:00.0 Off |                    0 |
+| N/A   28C    P0             62W /  500W |       1MiB /  81920MiB |      0%      Default |
+|                                         |                        |             Disabled |
++-----------------------------------------+------------------------+----------------------+
+                                                                                         
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI        PID   Type   Process name                              GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|  No running processes found                                                             |
++-----------------------------------------------------------------------------------------+
+============================================================
+[compile] nvcc version:
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Thu_Sep_12_02:18:05_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.77
+Build cuda_12.6.r12.6/compiler.34841621_0
+[compile] Building job16.cu...
+[run] Starting vector-size and block-size experiments...
+============================================================
+JOB16 - SOMA DE VETORES CUDA
+GPU: NVIDIA A100-SXM4-80GB
+Compute capability: 8.0
+SMs: 108
+Warp size: 32
+Max threads/block: 1024
+Max threads/SM: 2048
+Block sugerido pela API de occupancy: 1024
+============================================================
+
+--- Vetor com 1024 elementos ---
+CPU sequencial: 6.21e-07 s
+block,grid,active_blocks/SM,occupancy_est.,kernel_s,H2D_s,D2H_s,total_s,max_error,status
+128,8,16,100%,2.81037e-06,2.7648e-05,1.68e-05,4.72584e-05,0,OK
+256,4,8,100%,2.81088e-06,1.8848e-05,1.3536e-05,3.51949e-05,0,OK
+512,2,4,100%,2.81088e-06,1.8016e-05,1.3632e-05,3.44589e-05,0,OK
+1024,1,2,100%,2.96909e-06,1.712e-05,1.2832e-05,3.29211e-05,0,OK
+
+--- Vetor com 1048576 elementos ---
+CPU sequencial: 0.000532353 s
+block,grid,active_blocks/SM,occupancy_est.,kernel_s,H2D_s,D2H_s,total_s,max_error,status
+128,1728,16,100%,6.54336e-06,0.000521408,0.000400032,0.000927983,0,OK
+256,864,8,100%,6.30784e-06,0.000506208,0.000380096,0.000892612,0,OK
+512,432,4,100%,6.00064e-06,0.000503232,0.000372384,0.000881617,0,OK
+1024,216,2,100%,6.2464e-06,0.00049536,0.00037568,0.000877286,0,OK
+
+--- Vetor com 16777216 elementos ---
+CPU sequencial: 0.0105938 s
+block,grid,active_blocks/SM,occupancy_est.,kernel_s,H2D_s,D2H_s,total_s,max_error,status
+128,1728,16,100%,0.000136431,0.0102366,0.00622438,0.0165975,0,OK
+256,864,8,100%,0.000138581,0.0142876,0.00627258,0.0206987,0,OK
+512,432,4,100%,0.000135953,0.0143226,0.00619498,0.0206536,0,OK
+1024,216,2,100%,0.000136192,0.014298,0.00627264,0.0207068,0,OK
+
+Resultados gravados em data/job16_results.csv
+[done] Results: data/job16_results.csv
+</pre>
+
+<pre>
+=== FILE: job16/data/job16_results.csv ===
+
+n,block_size,grid_size,active_blocks_per_sm,estimated_occupancy_percent,cpu_s,kernel_s,h2d_s,d2h_s,gpu_total_s,max_error,correct
+1024,128,8,16,100,6.21e-07,2.81036806e-06,2.7648e-05,1.67999994e-05,4.72583675e-05,0,1
+1024,256,4,8,100,6.21e-07,2.81087995e-06,1.88480001e-05,1.35359997e-05,3.51948797e-05,0,1
+1024,512,2,4,100,6.21e-07,2.81087995e-06,1.80159993e-05,1.36320004e-05,3.44588797e-05,0,1
+1024,1024,1,2,100,6.21e-07,2.96908808e-06,1.712e-05,1.28319999e-05,3.2921088e-05,0,1
+1048576,128,1728,16,100,0.000532353,6.54335976e-06,0.000521408021,0.000400032014,0.000927983395,0,1
+1048576,256,864,8,100,0.000532353,6.30783975e-06,0.000506208003,0.000380095989,0.000892611831,0,1
+1048576,512,432,4,100,0.000532353,6.0006398e-06,0.000503232002,0.000372384012,0.000881616654,0,1
+1048576,1024,216,2,100,0.000532353,6.24639988e-06,0.000495359987,0.00037568,0.000877286386,0,1
+16777216,128,1728,16,100,0.010593762,0.000136430931,0.01023664,0.00622438383,0.0165974547,0,1
+16777216,256,864,8,100,0.010593762,0.00013858134,0.0142875519,0.00627257586,0.0206987091,0,1
+16777216,512,432,4,100,0.010593762,0.000135953061,0.0143226242,0.00619497585,0.0206535531,0,1
+16777216,1024,216,2,100,0.010593762,0.000136192004,0.0142979517,0.00627264023,0.0207067839,0,1
+</pre>
+
+<pre>
+=== FILE: job17/mpi_send.c ===
+
+#include &lt;mpi.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+static void process0(unsigned char *buffer, int bytes, int iterations,
+                     double *elapsed) {
+    unsigned char *reply = malloc((size_t)bytes);
+    if (reply == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+    MPI_Request request;
+    MPI_Status status;
+    double start = MPI_Wtime();
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Irecv(reply, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD, &amp;request);
+        MPI_Send(buffer, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD);
+        MPI_Wait(&amp;request, &amp;status);
+    }
+
+    *elapsed = MPI_Wtime() - start;
+    free(reply);
+}
+
+static void process1(unsigned char *buffer, int bytes, int iterations) {
+    MPI_Status status;
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Recv(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD, &amp;status);
+        MPI_Send(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD);
+    }
+}
+
+int main(int argc, char **argv) {
+    int rank, size;
+    MPI_Init(&amp;argc, &amp;argv);
+    MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &amp;size);
+
+    if (size != 2) {
+        if (rank == 0)
+            fprintf(stderr, "Execute com exatamente 2 processos MPI.\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    int sizes[] = {8, 64, 256, 1024, 4096, 16384, 65536,
+                   262144, 1048576, 4194304};
+    int number_of_sizes = (int)(sizeof(sizes) / sizeof(sizes[0]));
+
+    if (rank == 0)
+        printf("message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s\n");
+
+    for (int s = 0; s &lt; number_of_sizes; s++) {
+        int bytes = sizes[s];
+        int iterations = bytes &lt;= 1024 ? 20000 :
+                         bytes &lt;= 16384 ? 10000 :
+                         bytes &lt;= 65536 ? 3000 :
+                         bytes &lt;= 262144 ? 1000 :
+                         bytes &lt;= 1048576 ? 300 : 100;
+
+        unsigned char *buffer = malloc((size_t)bytes);
+        if (buffer == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+        for (int i = 0; i &lt; bytes; i++)
+            buffer[i] = (unsigned char)((i * 31 + 7) &amp; 0xff);
+
+        
+
+        MPI_Barrier(MPI_COMM_WORLD);
+
+        if (rank == 0) {
+            double elapsed;
+            process0(buffer, bytes, iterations, &amp;elapsed);
+
+            printf("%d,%d,%.9f,%.6f,%.3f\n",
+                   bytes, iterations, elapsed,
+                   elapsed * 1.0e6 / iterations,
+                   (2.0 * bytes * iterations / elapsed) / 1.0e6);
+            fflush(stdout);
+        } else {
+            process1(buffer, bytes, iterations);
+        }
+
+        
+        free(buffer);
+    }
+
+    MPI_Finalize();
+    return 0;
+}
+</pre>
+
+<pre>
+=== FILE: job17/mpi_bsend.c ===
+
+#include &lt;mpi.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+static void process0(unsigned char *buffer, int bytes, int iterations,
+                     double *elapsed) {
+    unsigned char *reply = malloc((size_t)bytes);
+    if (reply == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+    MPI_Request request;
+    MPI_Status status;
+    double start = MPI_Wtime();
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Irecv(reply, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD, &amp;request);
+        MPI_Bsend(buffer, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD);
+        MPI_Wait(&amp;request, &amp;status);
+    }
+
+    *elapsed = MPI_Wtime() - start;
+    free(reply);
+}
+
+static void process1(unsigned char *buffer, int bytes, int iterations) {
+    MPI_Status status;
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Recv(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD, &amp;status);
+        MPI_Bsend(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD);
+    }
+}
+
+int main(int argc, char **argv) {
+    int rank, size;
+    MPI_Init(&amp;argc, &amp;argv);
+    MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &amp;size);
+
+    if (size != 2) {
+        if (rank == 0)
+            fprintf(stderr, "Execute com exatamente 2 processos MPI.\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    int sizes[] = {8, 64, 256, 1024, 4096, 16384, 65536,
+                   262144, 1048576, 4194304};
+    int number_of_sizes = (int)(sizeof(sizes) / sizeof(sizes[0]));
+
+    if (rank == 0)
+        printf("message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s\n");
+
+    for (int s = 0; s &lt; number_of_sizes; s++) {
+        int bytes = sizes[s];
+        int iterations = bytes &lt;= 1024 ? 20000 :
+                         bytes &lt;= 16384 ? 10000 :
+                         bytes &lt;= 65536 ? 3000 :
+                         bytes &lt;= 262144 ? 1000 :
+                         bytes &lt;= 1048576 ? 300 : 100;
+
+        unsigned char *buffer = malloc((size_t)bytes);
+        if (buffer == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+        for (int i = 0; i &lt; bytes; i++)
+            buffer[i] = (unsigned char)((i * 31 + 7) &amp; 0xff);
+
+        int buffer_size = bytes + MPI_BSEND_OVERHEAD;
+        void *attached_buffer = malloc((size_t)buffer_size);
+        if (attached_buffer == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+        MPI_Buffer_attach(attached_buffer, buffer_size);
+
+        MPI_Barrier(MPI_COMM_WORLD);
+
+        if (rank == 0) {
+            double elapsed;
+            process0(buffer, bytes, iterations, &amp;elapsed);
+
+            printf("%d,%d,%.9f,%.6f,%.3f\n",
+                   bytes, iterations, elapsed,
+                   elapsed * 1.0e6 / iterations,
+                   (2.0 * bytes * iterations / elapsed) / 1.0e6);
+            fflush(stdout);
+        } else {
+            process1(buffer, bytes, iterations);
+        }
+
+        void *detached_buffer;
+        int detached_size;
+        MPI_Buffer_detach(&amp;detached_buffer, &amp;detached_size);
+        free(detached_buffer);
+        free(buffer);
+    }
+
+    MPI_Finalize();
+    return 0;
+}
+</pre>
+
+<pre>
+=== FILE: job17/mpi_ssend.c ===
+
+#include &lt;mpi.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+static void process0(unsigned char *buffer, int bytes, int iterations,
+                     double *elapsed) {
+    unsigned char *reply = malloc((size_t)bytes);
+    if (reply == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+    MPI_Request request;
+    MPI_Status status;
+    double start = MPI_Wtime();
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Irecv(reply, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD, &amp;request);
+        MPI_Ssend(buffer, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD);
+        MPI_Wait(&amp;request, &amp;status);
+    }
+
+    *elapsed = MPI_Wtime() - start;
+    free(reply);
+}
+
+static void process1(unsigned char *buffer, int bytes, int iterations) {
+    MPI_Status status;
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Recv(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD, &amp;status);
+        MPI_Ssend(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD);
+    }
+}
+
+int main(int argc, char **argv) {
+    int rank, size;
+    MPI_Init(&amp;argc, &amp;argv);
+    MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &amp;size);
+
+    if (size != 2) {
+        if (rank == 0)
+            fprintf(stderr, "Execute com exatamente 2 processos MPI.\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    int sizes[] = {8, 64, 256, 1024, 4096, 16384, 65536,
+                   262144, 1048576, 4194304};
+    int number_of_sizes = (int)(sizeof(sizes) / sizeof(sizes[0]));
+
+    if (rank == 0)
+        printf("message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s\n");
+
+    for (int s = 0; s &lt; number_of_sizes; s++) {
+        int bytes = sizes[s];
+        int iterations = bytes &lt;= 1024 ? 20000 :
+                         bytes &lt;= 16384 ? 10000 :
+                         bytes &lt;= 65536 ? 3000 :
+                         bytes &lt;= 262144 ? 1000 :
+                         bytes &lt;= 1048576 ? 300 : 100;
+
+        unsigned char *buffer = malloc((size_t)bytes);
+        if (buffer == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+        for (int i = 0; i &lt; bytes; i++)
+            buffer[i] = (unsigned char)((i * 31 + 7) &amp; 0xff);
+
+        
+
+        MPI_Barrier(MPI_COMM_WORLD);
+
+        if (rank == 0) {
+            double elapsed;
+            process0(buffer, bytes, iterations, &amp;elapsed);
+
+            printf("%d,%d,%.9f,%.6f,%.3f\n",
+                   bytes, iterations, elapsed,
+                   elapsed * 1.0e6 / iterations,
+                   (2.0 * bytes * iterations / elapsed) / 1.0e6);
+            fflush(stdout);
+        } else {
+            process1(buffer, bytes, iterations);
+        }
+
+        
+        free(buffer);
+    }
+
+    MPI_Finalize();
+    return 0;
+}
+</pre>
+
+<pre>
+=== FILE: job17/mpi_rsend.c ===
+
+#include &lt;mpi.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+
+static void process0(unsigned char *buffer, int bytes, int iterations,
+                     double *elapsed) {
+    unsigned char *reply = malloc((size_t)bytes);
+    if (reply == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+    MPI_Request request;
+    MPI_Status status;
+    double start = MPI_Wtime();
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Irecv(reply, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD, &amp;request);
+        MPI_Barrier(MPI_COMM_WORLD);
+        MPI_Rsend(buffer, bytes, MPI_BYTE, 1, 100, MPI_COMM_WORLD);
+        MPI_Wait(&amp;request, &amp;status);
+    }
+
+    *elapsed = MPI_Wtime() - start;
+    free(reply);
+}
+
+static void process1(unsigned char *buffer, int bytes, int iterations) {
+    MPI_Status status;
+    MPI_Request request;
+
+    for (int i = 0; i &lt; iterations; i++) {
+        MPI_Irecv(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD, &amp;request);
+        MPI_Barrier(MPI_COMM_WORLD);
+        MPI_Wait(&amp;request, &amp;status);
+        MPI_Rsend(buffer, bytes, MPI_BYTE, 0, 100, MPI_COMM_WORLD);
+    }
+}
+
+int main(int argc, char **argv) {
+    int rank, size;
+    MPI_Init(&amp;argc, &amp;argv);
+    MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &amp;size);
+
+    if (size != 2) {
+        if (rank == 0)
+            fprintf(stderr, "Execute com exatamente 2 processos MPI.\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    int sizes[] = {8, 64, 256, 1024, 4096, 16384, 65536,
+                   262144, 1048576, 4194304};
+    int number_of_sizes = (int)(sizeof(sizes) / sizeof(sizes[0]));
+
+    if (rank == 0)
+        printf("message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s\n");
+
+    for (int s = 0; s &lt; number_of_sizes; s++) {
+        int bytes = sizes[s];
+        int iterations = bytes &lt;= 1024 ? 20000 :
+                         bytes &lt;= 16384 ? 10000 :
+                         bytes &lt;= 65536 ? 3000 :
+                         bytes &lt;= 262144 ? 1000 :
+                         bytes &lt;= 1048576 ? 300 : 100;
+
+        unsigned char *buffer = malloc((size_t)bytes);
+        if (buffer == NULL) MPI_Abort(MPI_COMM_WORLD, 1);
+
+        for (int i = 0; i &lt; bytes; i++)
+            buffer[i] = (unsigned char)((i * 31 + 7) &amp; 0xff);
+
+        
+
+        MPI_Barrier(MPI_COMM_WORLD);
+
+        if (rank == 0) {
+            double elapsed;
+            process0(buffer, bytes, iterations, &amp;elapsed);
+
+            printf("%d,%d,%.9f,%.6f,%.3f\n",
+                   bytes, iterations, elapsed,
+                   elapsed * 1.0e6 / iterations,
+                   (2.0 * bytes * iterations / elapsed) / 1.0e6);
+            fflush(stdout);
+        } else {
+            process1(buffer, bytes, iterations);
+        }
+
+        
+        free(buffer);
+    }
+
+    MPI_Finalize();
+    return 0;
+}
+</pre>
+
+<pre>
+=== FILE: job17/data/send.csv ===
+
+message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s
+8,20000,0.006271395,0.313570,51.025
+64,20000,0.006194931,0.309747,413.241
+256,20000,0.009684671,0.484234,1057.341
+1024,20000,0.011693360,0.584668,3502.843
+4096,10000,0.010924389,1.092439,7498.818
+16384,10000,0.025636711,2.563671,12781.671
+65536,3000,0.023712061,7.904020,16582.953
+262144,1000,0.029314255,29.314255,17885.087
+1048576,300,0.037737127,125.790423,16671.794
+4194304,100,0.041674001,416.740010,20129.116
+</pre>
+
+<pre>
+=== FILE: job17/data/bsend.csv ===
+
+message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s
+8,20000,0.008684094,0.434205,36.849
+64,20000,0.008163844,0.408192,313.578
+256,20000,0.012339377,0.616969,829.864
+1024,20000,0.014935322,0.746766,2742.492
+4096,10000,0.026733729,2.673373,3064.294
+16384,10000,0.059802274,5.980227,5479.390
+65536,3000,0.037126906,12.375635,10591.133
+262144,1000,0.048404182,48.404182,10831.461
+1048576,300,0.060314088,201.046960,10431.155
+4194304,100,0.075498541,754.985410,11110.954
+</pre>
+
+<pre>
+=== FILE: job17/data/rsend.csv ===
+
+message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s
+8,20000,0.010882590,0.544130,29.405
+64,20000,0.010290744,0.514537,248.767
+256,20000,0.013467284,0.673364,760.361
+1024,20000,0.015480530,0.774026,2645.904
+4096,10000,0.012535427,1.253543,6535.079
+16384,10000,0.029154223,2.915422,11239.538
+65536,3000,0.024512701,8.170900,16041.317
+262144,1000,0.035317515,35.317515,14844.986
+1048576,300,0.036941056,123.136853,17031.067
+4194304,100,0.042353603,423.536030,19806.126
+</pre>
+
+<pre>
+=== FILE: job17/data/ssend.csv ===
+
+message_bytes,iterations,total_time_s,avg_roundtrip_us,bandwidth_MB_s
+8,20000,0.010686751,0.534338,29.944
+64,20000,0.010106005,0.505300,253.315
+256,20000,0.010252643,0.512632,998.767
+1024,20000,0.012867563,0.643378,3183.198
+4096,10000,0.020919586,2.091959,3915.947
+16384,10000,0.048402348,4.840235,6769.920
+65536,3000,0.026559301,8.853100,14805.209
+262144,1000,0.027905288,27.905288,18788.124
+1048576,300,0.035786139,119.287130,17580.706
+4194304,100,0.041119064,411.190640,20400.776
+</pre>
+
+<pre>
+=== FILE: job17/data/output_2280722.log ===
+
+Compiling mpi_send.c
+Compiling mpi_bsend.c
+Compiling mpi_rsend.c
+Compiling mpi_ssend.c
+Running mpi_send
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_send
+Running mpi_bsend
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_bsend
+Running mpi_rsend
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_rsend
+Running mpi_ssend
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n45
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+Finished mpi_ssend
+All MPI benchmarks completed.
+</pre>
+
+<pre>
+=== FILE: job17/data/results_MPI_SEND.csv ===
+
+</pre>
+
+<pre>
+=== FILE: job18/job18.cu ===
+
+#include &lt;mpi.h&gt;
+#include &lt;cuda_runtime.h&gt;
+
+#include &lt;cmath&gt;
+#include &lt;cstdio&gt;
+#include &lt;cstdlib&gt;
+#include &lt;cstring&gt;
+#include &lt;vector&gt;
+
+#define DX 10.0
+#define DZ 10.0
+#define DT 0.001
+#define VELOCIDADE 2000.0
+#define F0 20.0
+#define PI 3.14159265358979323846
+
+#define TAG_TASK 100
+#define TAG_RESULT 200
+
+struct SourceTask {
+    int source_id;
+    int source_x;
+    int source_z;
+};
+
+struct SourceResult {
+    int source_id;
+    int worker_rank;
+    double elapsed_s;
+    double max_amplitude;
+};
+
+__host__ __device__ double ricker(double t, double f0) {
+    double t0 = 1.0 / f0;
+    double x = PI * f0 * (t - t0);
+    return (1.0 - 2.0 * x * x) * exp(-x * x);
+}
+
+__global__ void wave_kernel(const double *vel, const double *u,
+                            const double *u_old, double *u_new,
+                            int nx, int nz, double dx, double dz, double dt) {
+    int ix = blockIdx.x * blockDim.x + threadIdx.x;
+    int iz = blockIdx.y * blockDim.y + threadIdx.y;
+
+    if (ix &gt;= 1 &amp;&amp; ix &lt; nx - 1 &amp;&amp; iz &gt;= 1 &amp;&amp; iz &lt; nz - 1) {
+        int id = iz * nx + ix;
+        double dt2 = dt * dt;
+
+        double d2udx2 =
+            (u[id + 1] - 2.0 * u[id] + u[id - 1]) / (dx * dx);
+        double d2udz2 =
+            (u[id + nx] - 2.0 * u[id] + u[id - nx]) / (dz * dz);
+
+        u_new[id] = 2.0 * u[id] - u_old[id] +
+                    vel[id] * vel[id] * dt2 * (d2udx2 + d2udz2);
+    }
+}
+
+__global__ void inject_source_kernel(double *u_new, int source_id,
+                                     double t, double f0) {
+    if (threadIdx.x == 0 &amp;&amp; blockIdx.x == 0)
+        u_new[source_id] += ricker(t, f0);
+}
+
+static void cuda_require(cudaError_t status, int rank, const char *operation) {
+    if (status != cudaSuccess) {
+        std::fprintf(stderr, "Rank %d: CUDA error em %s: %s\n",
+                     rank, operation, cudaGetErrorString(status));
+        MPI_Abort(MPI_COMM_WORLD, 10);
+    }
+}
+
+static SourceTask make_task(int source_id, int nx, int nz, int source_count) {
+    const int margin = 20;
+    int columns = (int)std::ceil(std::sqrt((double)source_count));
+    int rows = (source_count + columns - 1) / columns;
+
+    int usable_x = nx - 2 * margin - 1;
+    int usable_z = nz - 2 * margin - 1;
+
+    SourceTask task;
+    task.source_id = source_id;
+    task.source_x = margin;
+    task.source_z = margin;
+
+    if (columns &gt; 1)
+        task.source_x += (source_id % columns) * usable_x / (columns - 1);
+    if (rows &gt; 1)
+        task.source_z += (source_id / columns) * usable_z / (rows - 1);
+
+    return task;
+}
+
+static SourceResult run_source(const SourceTask&amp; task, int rank,
+                               int nx, int nz, int nt) {
+    const size_t points = (size_t)nx * (size_t)nz;
+    const size_t bytes = points * sizeof(double);
+
+    std::vector&lt;double&gt; h_vel(points, VELOCIDADE);
+    std::vector&lt;double&gt; h_final(points, 0.0);
+
+    double *d_vel = nullptr;
+    double *d_u = nullptr;
+    double *d_u_old = nullptr;
+    double *d_u_new = nullptr;
+
+    cuda_require(cudaMalloc((void **)&amp;d_vel, bytes), rank, "cudaMalloc d_vel");
+    cuda_require(cudaMalloc((void **)&amp;d_u, bytes), rank, "cudaMalloc d_u");
+    cuda_require(cudaMalloc((void **)&amp;d_u_old, bytes), rank, "cudaMalloc d_u_old");
+    cuda_require(cudaMalloc((void **)&amp;d_u_new, bytes), rank, "cudaMalloc d_u_new");
+
+    cuda_require(cudaMemcpy(d_vel, h_vel.data(), bytes,
+                            cudaMemcpyHostToDevice), rank, "cudaMemcpy velocity");
+    cuda_require(cudaMemset(d_u, 0, bytes), rank, "cudaMemset d_u");
+    cuda_require(cudaMemset(d_u_old, 0, bytes), rank, "cudaMemset d_u_old");
+    cuda_require(cudaMemset(d_u_new, 0, bytes), rank, "cudaMemset d_u_new");
+
+    dim3 block(16, 16);
+    dim3 grid((nx + block.x - 1) / block.x,
+              (nz + block.y - 1) / block.y);
+
+    int source_index = task.source_z * nx + task.source_x;
+    double start = MPI_Wtime();
+
+    for (int it = 0; it &lt; nt; ++it) {
+        double t = it * DT;
+
+        wave_kernel&lt;&lt;&lt;grid, block&gt;&gt;&gt;(d_vel, d_u, d_u_old, d_u_new,
+                                     nx, nz, DX, DZ, DT);
+        inject_source_kernel&lt;&lt;&lt;1, 1&gt;&gt;&gt;(d_u_new, source_index, t, F0);
+
+        double *tmp = d_u_old;
+        d_u_old = d_u;
+        d_u = d_u_new;
+        d_u_new = tmp;
+    }
+
+    cuda_require(cudaGetLastError(), rank, "kernel launch");
+    cuda_require(cudaDeviceSynchronize(), rank, "cudaDeviceSynchronize");
+    double elapsed = MPI_Wtime() - start;
+
+    cuda_require(cudaMemcpy(h_final.data(), d_u, bytes,
+                            cudaMemcpyDeviceToHost), rank, "copy final field");
+
+    double max_amplitude = 0.0;
+    for (size_t i = 0; i &lt; points; ++i) {
+        double value = std::fabs(h_final[i]);
+        if (value &gt; max_amplitude)
+            max_amplitude = value;
+    }
+
+    cuda_require(cudaFree(d_vel), rank, "cudaFree d_vel");
+    cuda_require(cudaFree(d_u), rank, "cudaFree d_u");
+    cuda_require(cudaFree(d_u_old), rank, "cudaFree d_u_old");
+    cuda_require(cudaFree(d_u_new), rank, "cudaFree d_u_new");
+
+    SourceResult result;
+    result.source_id = task.source_id;
+    result.worker_rank = rank;
+    result.elapsed_s = elapsed;
+    result.max_amplitude = max_amplitude;
+    return result;
+}
+
+static void run_worker_experiment(int rank, int nx, int nz, int nt) {
+    MPI_Barrier(MPI_COMM_WORLD);
+
+    while (true) {
+        SourceTask task;
+        MPI_Recv(&amp;task, (int)sizeof(task), MPI_BYTE, 0, TAG_TASK,
+                 MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+
+        if (task.source_id &lt; 0)
+            break;
+
+        SourceResult result = run_source(task, rank, nx, nz, nt);
+        MPI_Send(&amp;result, (int)sizeof(result), MPI_BYTE, 0, TAG_RESULT,
+                 MPI_COMM_WORLD);
+    }
+}
+
+static void run_master_experiment(int size, int nx, int nz, int nt,
+                                  int source_count, FILE *csv) {
+    int workers = size - 1;
+    int next_source = 0;
+    int completed = 0;
+
+    std::vector&lt;int&gt; worker_sources(size, 0);
+    std::vector&lt;double&gt; worker_time(size, 0.0);
+    std::vector&lt;double&gt; worker_max_amplitude(size, 0.0);
+
+    MPI_Barrier(MPI_COMM_WORLD);
+    double start = MPI_Wtime();
+
+    /* Distribui a primeira tarefa para cada trabalhador disponível. */
+    for (int worker = 1; worker &lt;= workers; ++worker) {
+        if (next_source &lt; source_count) {
+            SourceTask task = make_task(next_source++, nx, nz, source_count);
+            MPI_Send(&amp;task, (int)sizeof(task), MPI_BYTE, worker, TAG_TASK,
+                     MPI_COMM_WORLD);
+        } else {
+            SourceTask stop = {-1, 0, 0};
+            MPI_Send(&amp;stop, (int)sizeof(stop), MPI_BYTE, worker, TAG_TASK,
+                     MPI_COMM_WORLD);
+        }
+    }
+
+    /* Cada resultado libera o trabalhador para receber outra tarefa. */
+    while (completed &lt; source_count) {
+        SourceResult result;
+        MPI_Recv(&amp;result, (int)sizeof(result), MPI_BYTE, MPI_ANY_SOURCE,
+                 TAG_RESULT, MPI_COMM_WORLD, MPI_STATUS_IGNORE);
+
+        ++completed;
+        worker_sources[result.worker_rank]++;
+        worker_time[result.worker_rank] += result.elapsed_s;
+        worker_max_amplitude[result.worker_rank] += result.max_amplitude;
+
+        if (next_source &lt; source_count) {
+            SourceTask task = make_task(next_source++, nx, nz, source_count);
+            MPI_Send(&amp;task, (int)sizeof(task), MPI_BYTE, result.worker_rank,
+                     TAG_TASK, MPI_COMM_WORLD);
+        } else {
+            SourceTask stop = {-1, 0, 0};
+            MPI_Send(&amp;stop, (int)sizeof(stop), MPI_BYTE, result.worker_rank,
+                     TAG_TASK, MPI_COMM_WORLD);
+        }
+    }
+
+    /* Garante que todos os trabalhadores receberam STOP antes do próximo teste. */
+    MPI_Barrier(MPI_COMM_WORLD);
+    double total_time = MPI_Wtime() - start;
+
+    std::printf("Fontes: %d | tempo total: %.6f s | fontes concluidas: %d/%d\n",
+                source_count, total_time, completed, source_count);
+
+    for (int worker = 1; worker &lt;= workers; ++worker) {
+        double avg_amplitude = worker_sources[worker] &gt; 0
+            ? worker_max_amplitude[worker] / worker_sources[worker] : 0.0;
+
+        std::printf("  Worker %d: %d fontes | computacao acumulada: %.6f s\n",
+                    worker, worker_sources[worker], worker_time[worker]);
+
+        std::fprintf(csv, "%d,%d,%d,%d,%d,%d,%.9f,%d,%d,%d,%.9f,%.9f\n",
+                     source_count, size, workers, nx, nz, nt, total_time,
+                     completed, worker, worker_sources[worker],
+                     worker_time[worker], avg_amplitude);
+    }
+    std::fflush(csv);
+}
+
+int main(int argc, char **argv) {
+    int rank, size;
+    MPI_Init(&amp;argc, &amp;argv);
+    MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &amp;size);
+
+    if (size &lt; 3) {
+        if (rank == 0)
+            std::fprintf(stderr,
+                "Job 18 exige pelo menos 3 processos MPI: 1 mestre + 2 trabalhadores.\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+
+    int nx = 500;
+    int nz = 500;
+    int nt = 1000;
+
+    if (argc &gt;= 4) {
+        nx = std::atoi(argv[1]);
+        nz = std::atoi(argv[2]);
+        nt = std::atoi(argv[3]);
+    }
+
+    if (nx &lt; 64 || nz &lt; 64 || nt &lt; 1) {
+        if (rank == 0)
+            std::fprintf(stderr, "Use nx,nz &gt;= 64 e nt &gt;= 1.\n");
+        MPI_Abort(MPI_COMM_WORLD, 2);
+    }
+
+    const int source_counts[] = {4, 8, 16, 32, 64};
+    const int experiment_count =
+        (int)(sizeof(source_counts) / sizeof(source_counts[0]));
+
+    if (rank == 0) {
+        std::printf("============================================================\n");
+        std::printf("JOB18 - ESCALONADOR MPI LIDER-TRABALHADOR + CUDA\n");
+        std::printf("Processos: %d | trabalhadores: %d\n", size, size - 1);
+        std::printf("Malha: %d x %d | passos de tempo: %d\n", nx, nz, nt);
+        std::printf("============================================================\n");
+
+        std::FILE *csv = std::fopen("data/job18_results.csv", "w");
+        if (!csv) {
+            std::fprintf(stderr, "Nao foi possivel criar data/job18_results.csv\n");
+            MPI_Abort(MPI_COMM_WORLD, 3);
+        }
+
+        std::fprintf(csv,
+            "source_count,processes,workers,nx,nz,nt,total_time_s,"
+            "completed_sources,worker_rank,worker_sources,worker_compute_s,"
+            "worker_avg_max_amplitude\n");
+
+        for (int e = 0; e &lt; experiment_count; ++e) {
+            std::printf("\n--- Experimento: %d fontes ---\n", source_counts[e]);
+            run_master_experiment(size, nx, nz, nt, source_counts[e], csv);
+        }
+
+        std::fclose(csv);
+        std::printf("\nResultados gravados em data/job18_results.csv\n");
+    } else {
+        int device_count = 0;
+        cuda_require(cudaGetDeviceCount(&amp;device_count), rank, "cudaGetDeviceCount");
+        if (device_count &lt; 1) {
+            std::fprintf(stderr, "Rank %d: nenhum dispositivo CUDA visivel.\n", rank);
+            MPI_Abort(MPI_COMM_WORLD, 4);
+        }
+
+        int device = (rank - 1) % device_count;
+        cuda_require(cudaSetDevice(device), rank, "cudaSetDevice");
+
+        cudaDeviceProp prop;
+        cuda_require(cudaGetDeviceProperties(&amp;prop, device), rank,
+                     "cudaGetDeviceProperties");
+        std::printf("Worker %d usando GPU %d: %s\n", rank, device, prop.name);
+
+        for (int e = 0; e &lt; experiment_count; ++e) {
+            run_worker_experiment(rank, nx, nz, nt);
+            MPI_Barrier(MPI_COMM_WORLD);
+        }
+    }
+
+    MPI_Finalize();
+    return 0;
+}
+</pre>
+
+<pre>
+=== FILE: job18/data/output_2280783.log ===
+
+============================================================
+JOB18 - MPI MASTER-WORKER / CUDA WAVE PROPAGATION
+============================================================
+
+[i] Host: gpunode2.npad.internal
+[i] MPI tasks: 3 (1 master + 2 workers)
+[i] GPU allocation: 0,1
+
+============================================================
+[i] System MPI environment
+============================================================
+[i] MPI C compiler:
+/usr/bin/mpicc
+gcc (GCC) 8.5.0 20210514 (Red Hat 8.5.0-22)
+
+[i] MPI C++ compiler:
+/usr/bin/mpicxx
+g++ -pthread -L/usr/lib64 -Wl,-rpath -Wl,/usr/lib64 -Wl,--enable-new-dtags -lmpi
+
+[i] Loading NVHPC...
+
+[i] CUDA compiler:
+/opt/npad/shared/compilers/nvidia_hpc_sdk/24.11/Linux_x86_64/24.11/compilers/bin/nvcc
+Build cuda_12.6.r12.6/compiler.34841621_0
+
+============================================================
+[i] Compiling job18.cu
+============================================================
+[i] Compilation completed.
+
+============================================================
+[i] MPI libraries linked to job18
+============================================================
+	libmpi.so.40 =&gt; /usr/lib64/libmpi.so.40 (0x00001525cef1d000)
+	libopen-rte.so.40 =&gt; /usr/lib64/libopen-rte.so.40 (0x00001525cd931000)
+	libopen-pal.so.40 =&gt; /usr/lib64/libopen-pal.so.40 (0x00001525cd684000)
+
+============================================================
+[i] Executing with 2 workers
+============================================================
+Worker 2 usando GPU 1: NVIDIA A100-SXM4-80GB
+Worker 1 usando GPU 0: NVIDIA A100-SXM4-80GB
+============================================================
+JOB18 - ESCALONADOR MPI LIDER-TRABALHADOR + CUDA
+Processos: 3 | trabalhadores: 2
+Malha: 500 x 500 | passos de tempo: 1000
+============================================================
+
+--- Experimento: 4 fontes ---
+Fontes: 4 | tempo total: 0.055462 s | fontes concluidas: 4/4
+  Worker 1: 2 fontes | computacao acumulada: 0.046768 s
+  Worker 2: 2 fontes | computacao acumulada: 0.047015 s
+
+--- Experimento: 8 fontes ---
+Fontes: 8 | tempo total: 0.059607 s | fontes concluidas: 8/8
+  Worker 1: 4 fontes | computacao acumulada: 0.047535 s
+  Worker 2: 4 fontes | computacao acumulada: 0.045912 s
+
+--- Experimento: 16 fontes ---
+Fontes: 16 | tempo total: 0.118098 s | fontes concluidas: 16/16
+  Worker 1: 8 fontes | computacao acumulada: 0.094363 s
+  Worker 2: 8 fontes | computacao acumulada: 0.088448 s
+
+--- Experimento: 32 fontes ---
+Fontes: 32 | tempo total: 0.207876 s | fontes concluidas: 32/32
+  Worker 1: 15 fontes | computacao acumulada: 0.159428 s
+  Worker 2: 17 fontes | computacao acumulada: 0.170923 s
+
+--- Experimento: 64 fontes ---
+Fontes: 64 | tempo total: 0.415496 s | fontes concluidas: 64/64
+  Worker 1: 30 fontes | computacao acumulada: 0.318429 s
+  Worker 2: 34 fontes | computacao acumulada: 0.342418 s
+
+Resultados gravados em data/job18_results.csv
+
+[i] Execution completed.
+All Job18 tasks completed.
+</pre>
+
+<pre>
+=== FILE: job18/data/job18_results.csv ===
+
+source_count,processes,workers,nx,nz,nt,total_time_s,completed_sources,worker_rank,worker_sources,worker_compute_s,worker_avg_max_amplitude
+4,3,2,500,500,1000,0.055462294,4,1,2,0.046768385,0.735235115
+4,3,2,500,500,1000,0.055462294,4,2,2,0.047014567,0.735235115
+8,3,2,500,500,1000,0.059607133,8,1,4,0.047535218,0.622389619
+8,3,2,500,500,1000,0.059607133,8,2,4,0.045911934,0.610966522
+16,3,2,500,500,1000,0.118098127,16,1,8,0.094363235,0.731085108
+16,3,2,500,500,1000,0.118098127,16,2,8,0.088448486,0.749798497
+32,3,2,500,500,1000,0.207875962,32,1,15,0.159428406,0.651283607
+32,3,2,500,500,1000,0.207875962,32,2,17,0.170923224,0.642086185
+64,3,2,500,500,1000,0.415496384,64,1,30,0.318429043,0.652073997
+64,3,2,500,500,1000,0.415496384,64,2,34,0.342418163,0.660448461
+</pre>
+
+<pre>
+=== FILE: job19/job19.c ===
+
+#include &lt;mpi.h&gt;
+#include &lt;stdio.h&gt;
+#include &lt;stdlib.h&gt;
+#include &lt;stdint.h&gt;
+#include &lt;limits.h&gt;
+#include &lt;math.h&gt;
+
+static void *allocate(size_t count, size_t element_size)
+{
+    if (count == 0 || element_size == 0 || count &gt; SIZE_MAX / element_size)
+        return NULL;
+
+    void *ptr = malloc(count * element_size);
+    if (ptr == NULL) {
+        fprintf(stderr, "Erro: falha ao alocar memoria.\n");
+        MPI_Abort(MPI_COMM_WORLD, 1);
+    }
+    return ptr;
+}
+
+static double value_a(int i, int j)
+{
+    return (double)(((int64_t)i * 17 + (int64_t)j * 13) % 100) / 100.0;
+}
+
+static double value_x(int j)
+{
+    return (double)((j * 7 + 3) % 100) / 100.0;
+}
+
+int main(int argc, char **argv)
+{
+    MPI_Init(&amp;argc, &amp;argv);
+
+    int rank, processes;
+    MPI_Comm_rank(MPI_COMM_WORLD, &amp;rank);
+    MPI_Comm_size(MPI_COMM_WORLD, &amp;processes);
+
+    if (argc &lt; 3 || argc &gt; 4) {
+        if (rank == 0)
+            fprintf(stderr, "Uso: %s M N [repeticoes]\n", argv[0]);
+        MPI_Finalize();
+        return 1;
+    }
+
+    char *end_m, *end_n, *end_r;
+    long parsed_m = strtol(argv[1], &amp;end_m, 10);
+    long parsed_n = strtol(argv[2], &amp;end_n, 10);
+    long parsed_repeats = (argc == 4) ? strtol(argv[3], &amp;end_r, 10) : 3;
+
+    if (*end_m != '\0' || *end_n != '\0' ||
+        (argc == 4 &amp;&amp; *end_r != '\0') ||
+        parsed_m &lt;= 0 || parsed_n &lt;= 0 ||
+        parsed_m &gt; INT_MAX || parsed_n &gt; INT_MAX ||
+        parsed_repeats &lt;= 0 || parsed_repeats &gt; INT_MAX ||
+        parsed_m % processes != 0 ||
+        (uint64_t)parsed_m * (uint64_t)parsed_n &gt; INT_MAX) {
+        if (rank == 0) {
+            fprintf(stderr,
+                "Dimensoes invalidas. M deve ser divisivel por P e M*N &lt;= INT_MAX.\n");
+        }
+        MPI_Finalize();
+        return 1;
+    }
+
+    const int M = (int)parsed_m;
+    const int N = (int)parsed_n;
+    const int repeats = (int)parsed_repeats;
+    const int local_rows = M / processes;
+    const int local_elements = local_rows * N;
+    const size_t matrix_elements = (size_t)M * (size_t)N;
+
+    MPI_Comm node_comm;
+    int local_rank, node_count = 0;
+    MPI_Comm_split_type(MPI_COMM_WORLD, MPI_COMM_TYPE_SHARED,
+                        rank, MPI_INFO_NULL, &amp;node_comm);
+    MPI_Comm_rank(node_comm, &amp;local_rank);
+    int is_node_leader = (local_rank == 0);
+    MPI_Allreduce(&amp;is_node_leader, &amp;node_count, 1, MPI_INT, MPI_SUM,
+                  MPI_COMM_WORLD);
+    MPI_Comm_free(&amp;node_comm);
+
+    double *A = NULL;
+    double *y = NULL;
+    double *y_serial = NULL;
+
+    if (rank == 0) {
+        A = (double *)allocate(matrix_elements, sizeof(double));
+        y = (double *)allocate((size_t)M, sizeof(double));
+        y_serial = (double *)allocate((size_t)M, sizeof(double));
+
+        for (int i = 0; i &lt; M; ++i)
+            for (int j = 0; j &lt; N; ++j)
+                A[(size_t)i * N + j] = value_a(i, j);
+    }
+
+    double *x = (double *)allocate((size_t)N, sizeof(double));
+    double *local_A = (double *)allocate((size_t)local_elements, sizeof(double));
+    double *local_y = (double *)allocate((size_t)local_rows, sizeof(double));
+
+    if (rank == 0) {
+        for (int j = 0; j &lt; N; ++j)
+            x[j] = value_x(j);
+
+    }
+
+    double serial_time = 0.0;
+    if (rank == 0) {
+        double serial_start = MPI_Wtime();
+        for (int i = 0; i &lt; M; ++i) {
+            double sum = 0.0;
+            for (int j = 0; j &lt; N; ++j)
+                sum += A[(size_t)i * N + j] * x[j];
+            y_serial[i] = sum;
+        }
+        serial_time = MPI_Wtime() - serial_start;
+    }
+    double parallel_sum = 0.0;
+    double max_error = 0.0;
+
+    for (int rep = 0; rep &lt; repeats; ++rep) {
+        MPI_Barrier(MPI_COMM_WORLD);
+        double start = MPI_Wtime();
+
+        MPI_Bcast(x, N, MPI_DOUBLE, 0, MPI_COMM_WORLD);
+
+        MPI_Scatter(A, local_elements, MPI_DOUBLE,
+                    local_A, local_elements, MPI_DOUBLE,
+                    0, MPI_COMM_WORLD);
+
+        /* x ja foi distribuido por MPI_Bcast acima. */
+        for (int i = 0; i &lt; local_rows; ++i) {
+            double sum = 0.0;
+            for (int j = 0; j &lt; N; ++j)
+                sum += local_A[(size_t)i * N + j] * x[j];
+            local_y[i] = sum;
+        }
+
+        MPI_Gather(local_y, local_rows, MPI_DOUBLE,
+                   y, local_rows, MPI_DOUBLE,
+                   0, MPI_COMM_WORLD);
+
+        double local_elapsed = MPI_Wtime() - start;
+        double parallel_elapsed = 0.0;
+        MPI_Reduce(&amp;local_elapsed, &amp;parallel_elapsed, 1, MPI_DOUBLE,
+                   MPI_MAX, 0, MPI_COMM_WORLD);
+
+        if (rank == 0) {
+            parallel_sum += parallel_elapsed;
+            for (int i = 0; i &lt; M; ++i) {
+                double error = fabs(y[i] - y_serial[i]);
+                if (error &gt; max_error)
+                    max_error = error;
+            }
+        }
+    }
+
+    if (rank == 0) {
+        double parallel_time = parallel_sum / repeats;
+        double speedup = (parallel_time &gt; 0.0) ? serial_time / parallel_time : 0.0;
+        double efficiency = speedup / processes;
+
+        printf("%d,%d,%d,%d,%.9f,%.9f,%.6f,%.6f,%.3e\n",
+               M, N, processes, node_count, serial_time, parallel_time,
+               speedup, efficiency, max_error);
+        fflush(stdout);
+    }
+
+    free(A);
+    free(y);
+    free(y_serial);
+    free(x);
+    free(local_A);
+    free(local_y);
+
+    MPI_Finalize();
+    return 0;
+}
+</pre>
+
+<pre>
+=== FILE: job19/data/job19_results.csv ===
+
+M,N,processes,nodes,serial_s,parallel_s,speedup,efficiency,max_error
+512,512,2,2,0.000207992,0.000852084,0.244098,0.122049,0.000e+00
+1024,1024,2,2,0.000836214,0.001916312,0.436366,0.218183,0.000e+00
+2048,2048,2,2,0.003461798,0.006161541,0.561840,0.280920,0.000e+00
+4096,4096,2,2,0.013938325,0.022940218,0.607593,0.303797,0.000e+00
+512,512,4,2,0.000217549,0.001258910,0.172807,0.043202,0.000e+00
+1024,1024,4,2,0.000842006,0.002774301,0.303502,0.075876,0.000e+00
+2048,2048,4,2,0.003482047,0.005972739,0.582990,0.145747,0.000e+00
+4096,4096,4,2,0.013967128,0.020211589,0.691046,0.172761,0.000e+00
+512,512,8,2,0.000215947,0.006259886,0.034497,0.004312,0.000e+00
+1024,1024,8,2,0.000854279,0.006343090,0.134679,0.016835,0.000e+00
+2048,2048,8,2,0.003473620,0.017784470,0.195318,0.024415,0.000e+00
+4096,4096,8,2,0.014140826,0.028084724,0.503506,0.062938,0.000e+00
+</pre>
+
+<pre>
+=== FILE: job19/data/output_2280801.log ===
+
+============================================================
+JOB19 - MPI MATRIX-VECTOR MULTIPLICATION
+============================================================
+[i] Host: r2n00.npad.internal
+[i] Nodes requested: 2
+[i] Maximum MPI tasks: 8
+[i] MPI compiler: /usr/bin/mpicc
+gcc (GCC) 8.5.0 20210514 (Red Hat 8.5.0-18)
+
+[i] Linked MPI libraries:
+	libmpi.so.40 =&gt; /usr/lib64/libmpi.so.40 (0x000015250db36000)
+	libopen-rte.so.40 =&gt; /usr/lib64/libopen-rte.so.40 (0x000015250d296000)
+	libopen-pal.so.40 =&gt; /usr/lib64/libopen-pal.so.40 (0x000015250cfe9000)
+
+[i] Matrix: 512x512 | MPI tasks: 2 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+512,512,2,2,0.000207992,0.000852084,0.244098,0.122049,0.000e+00
+
+[i] Matrix: 1024x1024 | MPI tasks: 2 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+1024,1024,2,2,0.000836214,0.001916312,0.436366,0.218183,0.000e+00
+
+[i] Matrix: 2048x2048 | MPI tasks: 2 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+2048,2048,2,2,0.003461798,0.006161541,0.561840,0.280920,0.000e+00
+
+[i] Matrix: 4096x4096 | MPI tasks: 2 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+4096,4096,2,2,0.013938325,0.022940218,0.607593,0.303797,0.000e+00
+
+[i] Matrix: 512x512 | MPI tasks: 4 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+512,512,4,2,0.000217549,0.001258910,0.172807,0.043202,0.000e+00
+
+[i] Matrix: 1024x1024 | MPI tasks: 4 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+1024,1024,4,2,0.000842006,0.002774301,0.303502,0.075876,0.000e+00
+
+[i] Matrix: 2048x2048 | MPI tasks: 4 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+2048,2048,4,2,0.003482047,0.005972739,0.582990,0.145747,0.000e+00
+
+[i] Matrix: 4096x4096 | MPI tasks: 4 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+4096,4096,4,2,0.013967128,0.020211589,0.691046,0.172761,0.000e+00
+
+[i] Matrix: 512x512 | MPI tasks: 8 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+512,512,8,2,0.000215947,0.006259886,0.034497,0.004312,0.000e+00
+
+[i] Matrix: 1024x1024 | MPI tasks: 8 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+1024,1024,8,2,0.000854279,0.006343090,0.134679,0.016835,0.000e+00
+
+[i] Matrix: 2048x2048 | MPI tasks: 8 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+2048,2048,8,2,0.003473620,0.017784470,0.195318,0.024415,0.000e+00
+
+[i] Matrix: 4096x4096 | MPI tasks: 8 | nodes: 2
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n00
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+--------------------------------------------------------------------------
+WARNING: There was an error initializing an OpenFabrics device.
+
+  Local host:   r2n01
+  Local device: mlx5_0
+--------------------------------------------------------------------------
+4096,4096,8,2,0.014140826,0.028084724,0.503506,0.062938,0.000e+00
+
+[i] Results saved to data/job19_results.csv
+[i] All Job19 experiments completed.
+</pre>
+
+</body></html>

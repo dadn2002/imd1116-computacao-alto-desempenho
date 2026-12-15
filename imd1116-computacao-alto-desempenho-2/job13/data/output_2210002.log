@@ -1,0 +1,11 @@
+#############################################################
+EXECUTING WORKER FOR JOB13 (GPU OFFLOADING)
+#############################################################
+[i] Rodando no: gpunode2.npad.internal
+[i] GPU Alocada: 0
+lto-wrapper: fatal error: problem with building target image for nvptx-none
+
+compilation terminated.
+/usr/bin/ld: error: lto-wrapper failed
+collect2: error: ld returned 1 exit status
+Erro na compilação com offloading!

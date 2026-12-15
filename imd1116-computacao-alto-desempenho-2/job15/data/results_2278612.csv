@@ -1,0 +1,9 @@
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,8,8,123.122624,0.375707,0.734684,0.187490,2.504822\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,16,16,123.119530,0.137288,0.511674,0.057183,2.374504\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,32,8,123.130974,0.212453,0.809058,0.057550,2.372072\n
+width,height,block_x,block_y,seq_s,cuda_kernel_s,cuda_total_s,npp_filter_s,npp_total_s
+5184,3888,32,16,123.116653,0.131953,0.492798,0.057430,2.380923\n

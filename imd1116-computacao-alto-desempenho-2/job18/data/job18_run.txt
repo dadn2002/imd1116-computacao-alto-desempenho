@@ -1,0 +1,34 @@
+Worker 2 usando GPU 1: NVIDIA A100-SXM4-80GB
+Worker 1 usando GPU 0: NVIDIA A100-SXM4-80GB
+============================================================
+JOB18 - ESCALONADOR MPI LIDER-TRABALHADOR + CUDA
+Processos: 3 | trabalhadores: 2
+Malha: 500 x 500 | passos de tempo: 1000
+============================================================
+
+--- Experimento: 4 fontes ---
+Fontes: 4 | tempo total: 0.055462 s | fontes concluidas: 4/4
+  Worker 1: 2 fontes | computacao acumulada: 0.046768 s
+  Worker 2: 2 fontes | computacao acumulada: 0.047015 s
+
+--- Experimento: 8 fontes ---
+Fontes: 8 | tempo total: 0.059607 s | fontes concluidas: 8/8
+  Worker 1: 4 fontes | computacao acumulada: 0.047535 s
+  Worker 2: 4 fontes | computacao acumulada: 0.045912 s
+
+--- Experimento: 16 fontes ---
+Fontes: 16 | tempo total: 0.118098 s | fontes concluidas: 16/16
+  Worker 1: 8 fontes | computacao acumulada: 0.094363 s
+  Worker 2: 8 fontes | computacao acumulada: 0.088448 s
+
+--- Experimento: 32 fontes ---
+Fontes: 32 | tempo total: 0.207876 s | fontes concluidas: 32/32
+  Worker 1: 15 fontes | computacao acumulada: 0.159428 s
+  Worker 2: 17 fontes | computacao acumulada: 0.170923 s
+
+--- Experimento: 64 fontes ---
+Fontes: 64 | tempo total: 0.415496 s | fontes concluidas: 64/64
+  Worker 1: 30 fontes | computacao acumulada: 0.318429 s
+  Worker 2: 34 fontes | computacao acumulada: 0.342418 s
+
+Resultados gravados em data/job18_results.csv

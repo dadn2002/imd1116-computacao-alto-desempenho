@@ -1,0 +1,52 @@
+#############################################################
+EXECUTING WORKER FOR JOB14 (CUDA WAVE SIMULATION)
+#############################################################
+[i] Rodando no: gpunode2.npad.internal
+[i] GPU Alocada: 0
+nvcc: NVIDIA (R) Cuda compiler driver
+Copyright (c) 2005-2024 NVIDIA Corporation
+Built on Thu_Sep_12_02:18:05_PDT_2024
+Cuda compilation tools, release 12.6, V12.6.77
+Build cuda_12.6.r12.6/compiler.34841621_0
+--- EXPERIMENTO 1: Malha Pequena (500 x 500, NT=1000) ---
+[i] Malha: 500 x 500 | Passos: 1000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.527652 s (Overhead Transf: 0.409300 s)
+Versao Gerenciamento Explicito           : 0.011386 s (Tempo Transf H2D+D2H: 0.002610 s)
+Diferenca relativa (Exp vs UM)             : 46.34x
+
+Execution completed successfully.
+--- EXPERIMENTO 2: Malha Media (1000 x 1000, NT=5000) ---
+[i] Malha: 1000 x 1000 | Passos: 5000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.142174 s (Overhead Transf: 0.351877 s)
+Versao Gerenciamento Explicito           : 0.129162 s (Tempo Transf H2D+D2H: 0.009308 s)
+Diferenca relativa (Exp vs UM)             : 1.10x
+
+Execution completed successfully.
+--- EXPERIMENTO 3: Malha Grande (2000 x 1000, NT=5000 - Padrao) ---
+[i] Malha: 2000 x 1000 | Passos: 5000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.273423 s (Overhead Transf: 0.499436 s)
+Versao Gerenciamento Explicito           : 0.243458 s (Tempo Transf H2D+D2H: 0.014609 s)
+Diferenca relativa (Exp vs UM)             : 1.12x
+
+Execution completed successfully.
+--- EXPERIMENTO 4: Malha Muito Grande (4000 x 2000, NT=5000) ---
+[i] Malha: 4000 x 2000 | Passos: 5000
+=============================================================
+RESULTADOS DE DESEMPENHO (CUDA GPU)
+=============================================================
+Versao Memoria Unificada (Unified Memory) : 0.940860 s (Overhead Transf: 1.308214 s)
+Versao Gerenciamento Explicito           : 0.861788 s (Tempo Transf H2D+D2H: 0.056854 s)
+Diferenca relativa (Exp vs UM)             : 1.09x
+
+Execution completed successfully.
+
+Todos os experimentos de GPU (CUDA) foram concluidos com sucesso!

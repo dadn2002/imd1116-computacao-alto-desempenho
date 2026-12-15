@@ -1,0 +1,144 @@
+dadn@dadn-Lenovo-IdeaPad-S145-15API:~/Desktop/dev/imd_course/imd1116-computacao-alto-desempenho-2$ cat ~/.ssh/config 
+Host nnayas_ssh
+    HostName 187.77.246.108
+    User davinascimento
+    IdentityFile ~/.ssh/nnayas_key_ssh
+Host github_nnayas
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/nnayas_key_github
+Host imd_npad_ssh 
+    HostName sc2.npad.ufrn.br
+    User dadnascimento
+    Port 4422
+    IdentityFile ~/.ssh/imd_npad_key_ssh
+dadn@dadn-Lenovo-IdeaPad-S145-15API:~/Desktop/dev/imd_course/imd1116-computacao-alto-desempenho-2$ cat transfer.sh 
+#!/bin/bash
+
+if [ -z "$1" ]; then
+    echo "Error: Please provide the path to the folder."
+    echo "Usage: ./transfer.sh /path/to/folder"
+    exit 1
+fi
+
+FOLDER_PATH="$1"
+
+echo "Transferring '$FOLDER_PATH' to remote server..."
+
+scp -P 4422 -r "$FOLDER_PATH" imd_npad_ssh:~/potato/
+
+if [ $? -eq 0 ]; then
+    echo "Transfer completed successfully!"
+else
+    echo "Transfer failed. Please check your connection or paths."
+    exit 1
+fidadn@dadn-Lenovo-IdeaPad-S145-15API:~/Desktop/dev/imd_course/imd1116-computacao-alto-desempenho-2$ cat npad_tutorial/hello_openmp.c
+// Arquivo hello_openmp.c 
+
+// gcc -g -Wall -fopenmp -o hello_openmp hello_openmp.c
+
+#include <omp.h> 
+#include <stdio.h>
+int main (int argc, char *argv[]) 
+{ 
+    int nthreads, thread_id; 
+    
+    #pragma omp parallel private(nthreads, thread_id) 
+    { 
+        thread_id = omp_get_thread_num();
+        printf("Thread %d says: Hello World\n", thread_id); 
+        
+        if (thread_id == 0) 
+        {  
+            nthreads = omp_get_num_threads();
+            printf("Thread %d reports: the number of threads are %d\n", thread_id, nthreads); 
+        }
+    }
+    return 0;
+}dadn@dadn-Lenovo-IdeaPad-S145-15API:~/Desktop/dev/imd_course/imd1116-computacao-alto-desempenho-2$ ssh imd_npad_ssh 
+Activate the web console with: systemctl enable --now cockpit.socket
+
+Last login: Tue Oct 13 17:00:38 2026 from 181.223.130.181
+╭────────────────────────────────────────── NPAD ───────────────────────────────────────────╮
+│ Núcleo de Processamento de Alto Desempenho - Universidade Federal do Rio Grande do Norte  │
+│                                                                                           │
+│ ──────────────────────────────────────── ALERTA ───────────────────────────────────────── │
+│                                                                                           │
+│ O uso deste sistema é restrito apenas a usuários autorizados. Você deve possuir           │
+│ permissões explícitas para acessar ou configurar este servidor. Todas as atividades       │
+│ realizadas neste dispositivo estão sujeitas a monitoramento e gravação e poderão ser      │
+│ devidamente reportadas em caso de uso ilegal. Obrigado.                                   │
+│                                                                                           │
+│ ────────────────────────────────────────── FAQ ────────────────────────────────────────── │
+│                                                                                           │
+│ Dúvidas? Veja nosso FAQ em http://npad.ufrn.br/faq.php                                    │
+│                                                                                           │
+│ ────────────────────────────────────────── USO ────────────────────────────────────────── │
+│                                                                                           │
+│                               Uso atual dos nós do sistema                                │
+│                    ┏━━━━━━━━━━━━┳━━━━━━┳━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━┓                     │
+│                    ┃ Partição   ┃ Idle ┃ Mixed ┃ Alloc ┃ Maint/Down ┃                     │
+│                    ┡━━━━━━━━━━━━╇━━━━━━╇━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━┩                     │
+│                    │ amd-512    │ 0    │ 15    │ 14    │ 27         │                     │
+│                    │ amd-3tb    │ 2    │ 1     │ 4     │ 0          │                     │
+│                    │ gpu-4-a100 │ 0    │ 1     │ 0     │ 0          │                     │
+│                    │ gpu-8-v100 │ 0    │ 1     │ 1     │ 0          │                     │
+│                    │ gpu-8-h100 │ 0    │ 0     │ 0     │ 1          │                     │
+│                    │ gpu-4-h200 │ 0    │ 2     │ 0     │ 0          │                     │
+│                    │ intel-128  │ 35   │ 13    │ 0     │ 7          │                     │
+│                    │ intel-256  │ 5    │ 0     │ 2     │ 0          │                     │
+│                    │ intel-512  │ 5    │ 1     │ 0     │ 0          │                     │
+│                    │ fpga-3-u50 │ 0    │ 0     │ 0     │ 1          │                     │
+│                    └────────────┴──────┴───────┴───────┴────────────┘                     │
+│                                                                                           │
+│ ───────────────────────────────────────── QUOTA ───────────────────────────────────────── │
+│                                                                                           │
+│                        Você utilizou 0.0 % de sua quota de disco.                         │
+│ ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ │
+│                                                                                           │
+│ ─────────────────────────────────────── NOTÍCIAS ──────────────────────────────────────── │
+│                                                                                           │
+│ 11/09/2026 - Publicação #306 - κ‐Generalized Least‐Squares Reverse Time Migration. Artigo │
+│ produzido pelos pesquisadores G. Kaniadakis, Carlos Aizprua Luna, B. C. Z. Honório, J. L. │
+│ Matias, S. L. da Silva (CO), Samuel Xavier-de-Souza (CP), Tiago Barros (CP) do            │
+│ Departamento de Engenharia de Computação e Automação da UFRN. O trabalho foi publicado na │
+│ revista Geophysical Prospecting e faz a devida menção ao NPAD. Portanto, os grupos de     │
+│ pesquisa envolvidos teve um aumento na fatia de uso do supercomputador igual ao fator de  │
+│ impacto da revista. Confira essa e outras publicações apoiadas pelo NPAD em               │
+│ http://npad.ufrn.br/publicacoes.php                                                       │
+│                                                                                           │
+│ 21/09/2026 - Publicação #307 - Peripheral immune gene expression partially converges      │
+│ toward control profiles after clinical recovery from Guillain-Barré syndrome. Artigo      │
+│ produzido pelos pesquisadores Mário Emílio Teixeira Dourado Júnior, Paulo Ricardo         │
+│ Porfírio do Nascimento, Adolfo Rojas, Vinicius Maracaja-Coutinho, Themístocles da Silva   │
+│ Negreiros Neto (CO), Raulzito Moreira Fernandes (CO), Diego Gomes Teixeira (CO), João     │
+│ Paulo Matos Santos Lima (CP), Selma Maria Bezerra Jeronimo (CP) do Instituto Metrópole    │
+│ Digital (imd/ufrn) da UFRN. O trabalho foi publicado na revista Scientific Reports e faz  │
+│ a devida menção ao NPAD. Portanto, o grupo de pesquisa do prof. Lima teve um aumento na   │
+│ fatia de uso do supercomputador igual ao fator de impacto da revista. Confira esta e      │
+│ outras publicações apoiadas pelo NPAD em http://npad.ufrn.br/publicacoes.php              │
+│                                                                                           │
+│ AVISO - Diversos nós estão desligados enquanto é resolvida a situação da fiação elétrica. │
+╰───────────────────────────────────────────────────────────────────────────────────────────╯
+[dadnascimento@service0 ~]$ cd potato/
+[dadnascimento@service0 potato]$ ls
+job1  npad_tutorial
+[dadnascimento@service0 potato]$ cd npad_tutorial/
+[dadnascimento@service0 npad_tutorial]$ ls
+compile.sh  hello_openmp  hello_openmp.c  job.sh
+[dadnascimento@service0 npad_tutorial]$ rm hello_openmp
+rm: remove regular file 'hello_openmp'? y
+[dadnascimento@service0 npad_tutorial]$ ls
+compile.sh  hello_openmp.c  job.sh
+[dadnascimento@service0 npad_tutorial]$ cat compile.sh 
+gcc -g -Wall -fopenmp -o hello_openmp hello_openmp.c
+
+[dadnascimento@service0 npad_tutorial]$ ./compile.sh 
+[dadnascimento@service0 npad_tutorial]$ ls
+compile.sh  hello_openmp  hello_openmp.c  job.sh
+[dadnascimento@service0 npad_tutorial]$ ./hello_openmp
+Thread 0 says: Hello World
+Thread 0 reports: the number of threads are 1
+[dadnascimento@service0 npad_tutorial]$ exit
+logout
+Connection to sc2.npad.ufrn.br closed.
